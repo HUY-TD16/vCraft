@@ -8,6 +8,7 @@ import {
 import type {
   AdminRequestDto,
   BuyerRequestDto,
+  BuyerRequestSummaryDto,
   CategoryRefDto,
   DeliveryConfirmationDto,
   InvitedRequestBaseDto,
@@ -26,6 +27,24 @@ export interface BuyerRequestDtoMapperContext {
   readonly noValidQuotes?: boolean;
   readonly nearestAcceptDeadline?: Date | Instant | null;
   readonly deliveryConfirmation?: DeliveryConfirmationDto | null;
+}
+
+export interface QuoteSummaryEvaluationItem {
+  readonly status: string;
+  readonly bid_accept_deadline: Date;
+  readonly committed_delivery_at: Date;
+  readonly workshop?: {
+    readonly status: string;
+  } | null;
+}
+
+export interface BuyerRequestSummaryDtoMapperContext {
+  readonly category: CategoryRefDto | null;
+  readonly now: Date;
+  readonly coordinationState?: CoordinationState | null;
+  readonly noValidQuotes?: boolean;
+  readonly nearestAcceptDeadline?: Date | Instant | null;
+  readonly quotes?: readonly QuoteSummaryEvaluationItem[] | null;
 }
 
 export interface InvitedRequestDtoMapperContext {
@@ -69,6 +88,49 @@ function normalizeNearestDeadline(
     return dateToInstant(value, 'nearest_accept_deadline');
   }
   return value;
+}
+
+function evaluateEligibleQuotes(
+  entity: QuoteRequest,
+  quotes: readonly QuoteSummaryEvaluationItem[],
+  now: Date,
+): { readonly noValidQuotes: boolean; readonly nearestAcceptDeadline: Instant | null } {
+  const isClosedOrCancelled =
+    entity.isCancelled() || entity.isAcceptedOrBeyond();
+
+  const eligibleQuotes = quotes.filter((q) => {
+    if (isClosedOrCancelled) {
+      return false;
+    }
+    if (q.status !== 'active') {
+      return false;
+    }
+    if (q.workshop?.status !== 'active') {
+      return false;
+    }
+    if (now.getTime() >= q.bid_accept_deadline.getTime()) {
+      return false;
+    }
+    if (
+      entity.delivery_deadline !== null &&
+      q.committed_delivery_at.getTime() > entity.delivery_deadline.getTime()
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const noValidQuotes = entity.deriveNoValidQuotes(eligibleQuotes.length);
+
+  let nearestAcceptDeadline: Instant | null = null;
+  if (eligibleQuotes.length > 0 && !isClosedOrCancelled) {
+    const minTime = Math.min(
+      ...eligibleQuotes.map((q) => q.bid_accept_deadline.getTime()),
+    );
+    nearestAcceptDeadline = new Date(minTime).toISOString();
+  }
+
+  return { noValidQuotes, nearestAcceptDeadline };
 }
 
 export class QuoteRequestMapper {
@@ -135,6 +197,54 @@ export class QuoteRequestMapper {
     return QuoteRequestMapper.toBuyerRequestDto(entity, context);
   }
 
+  static toSummaryDto(
+    entity: QuoteRequest,
+    context: BuyerRequestSummaryDtoMapperContext,
+  ): BuyerRequestSummaryDto {
+    let noValidQuotes = context.noValidQuotes ?? false;
+    let nearestAcceptDeadline: Date | Instant | null | undefined =
+      context.nearestAcceptDeadline;
+
+    if (context.quotes !== undefined && context.quotes !== null) {
+      const evaluated = evaluateEligibleQuotes(
+        entity,
+        context.quotes,
+        context.now,
+      );
+      noValidQuotes = evaluated.noValidQuotes;
+      nearestAcceptDeadline = evaluated.nearestAcceptDeadline;
+    }
+
+    return Object.freeze({
+      id: entity.id,
+      status: entity.status,
+      version: entity.version,
+      category: context.category,
+      quantity: entity.quantity,
+      unit: entity.unit,
+      bidding_deadline: nullableDateToInstant(
+        entity.bidding_deadline,
+        'bidding_deadline',
+      ),
+      delivery_deadline: nullableDateToInstant(
+        entity.delivery_deadline,
+        'delivery_deadline',
+      ),
+      is_bidding_open: entity.isBiddingOpenAt(context.now),
+      cancelled_at: nullableDateToInstant(entity.cancelled_at, 'cancelled_at'),
+      split_requested_at: null,
+      coordination_state: context.coordinationState ?? null,
+      no_valid_quotes: noValidQuotes,
+      nearest_accept_deadline: normalizeNearestDeadline(nearestAcceptDeadline),
+      created_at: dateToInstant(entity.created_at, 'created_at'),
+    });
+  }
+
+  /**
+   * Maps QuoteRequest to Artisan `InvitedRequestDto` (`BR-04`, `SEC-04`, `api-dtos.md` §2.2).
+   * Strictly omits `recipient_name`, `recipient_phone`, `delivery_address`, and `own_allocation_id`
+   * unless `context.ownAllocationId` is present.
+   */
   static toInvitedRequestDto(
     entity: QuoteRequest,
     context: InvitedRequestDtoMapperContext,
@@ -178,42 +288,16 @@ export class QuoteRequestMapper {
   }): BuyerRequestDto {
     if (input.detail) {
       const { detail, now } = input;
-      const isClosedOrCancelled =
-        detail.entity.isCancelled() || detail.entity.isAcceptedOrBeyond();
-
-      const eligibleQuotes = (detail.quotes ?? []).filter((q) => {
-        if (isClosedOrCancelled) {
-          return false;
-        }
-        if (q.entity.status !== 'active') {
-          return false;
-        }
-        if (q.workshop.status !== 'active') {
-          return false;
-        }
-        if (now.getTime() >= q.entity.bid_accept_deadline.getTime()) {
-          return false;
-        }
-        if (
-          detail.entity.delivery_deadline !== null &&
-          q.entity.committed_delivery_at.getTime() >
-            detail.entity.delivery_deadline.getTime()
-        ) {
-          return false;
-        }
-        return true;
-      });
-
-      const validQuoteCount = eligibleQuotes.length;
-      const noValidQuotes = detail.entity.deriveNoValidQuotes(validQuoteCount);
-
-      let nearestAcceptDeadline: Instant | null = null;
-      if (eligibleQuotes.length > 0 && !isClosedOrCancelled) {
-        const minTime = Math.min(
-          ...eligibleQuotes.map((q) => q.entity.bid_accept_deadline.getTime()),
-        );
-        nearestAcceptDeadline = new Date(minTime).toISOString();
-      }
+      const { noValidQuotes, nearestAcceptDeadline } = evaluateEligibleQuotes(
+        detail.entity,
+        (detail.quotes ?? []).map((q) => ({
+          status: q.entity.status,
+          bid_accept_deadline: q.entity.bid_accept_deadline,
+          committed_delivery_at: q.entity.committed_delivery_at,
+          workshop: q.workshop,
+        })),
+        now,
+      );
 
       let deliveryConfirmation: DeliveryConfirmationDto | null =
         input.fallbackDeliveryConfirmation ?? null;

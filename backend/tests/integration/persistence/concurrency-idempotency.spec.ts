@@ -21,7 +21,7 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
   afterAll(async () => { await ctx?.close(); });
 
   const runEditContact = async (f: SeededTradingFixture, key: string, recipientName: string, waitBoth: () => Promise<void>) => {
-    const { repos, idempotencyService, useCases } = await createPgTradingStack(ctx.db, ctx.txRunner);
+    const { repos, idempotencyService, services } = await createPgTradingStack(ctx.db, ctx.txRunner);
     return idempotencyService.executeWithIdempotency({
       accountId: f.buyerId.toString(),
       action: 'edit_contact',
@@ -32,7 +32,7 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
       now: f.now,
       execute: async (tx) => {
         await waitBoth();
-        const updated = await useCases.updateContact.execute({
+        const updated = await services.quoteRequests.updateRecipientContact({
           actor: f.buyerActor,
           requestId: f.requestId.toString(),
           expectedRequestVersion: 4,
@@ -41,8 +41,8 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
           tx,
         });
         return {
-          result: { id: updated.id, version: updated.version, recipient_name: updated.recipient_name },
-          currentState: { request: { id: updated.id, status: updated.status, version: updated.version, cancelled_at: null } },
+          result: { id: updated.request.id, version: updated.request.version, recipient_name: updated.request.recipient_name },
+          currentState: updated.currentState,
         };
       },
       getCurrentState: async (tx) => {
@@ -84,7 +84,7 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
     await withSeededFixture(ctx.db, { requestStatus: 'sent_to_artisans', requestVersion: 2, recipientVersion: 2, seedQuotes: false }, async (f) => {
       expect(
         await expectRejectsProblem(
-          stack.useCases.updateContact.execute({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 1, recipientName: 'Stale', recipientPhone: '0909999999' }),
+          stack.services.quoteRequests.updateRecipientContact({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 1, recipientName: 'Stale', recipientPhone: '0909999999' }),
           409,
           'CONCURRENCY_CONFLICT',
         ),
@@ -92,7 +92,7 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
 
       expect(
         await expectRejectsProblem(
-          stack.useCases.decline.execute({ actor: f.workshops[0].artisanActor, requestId: f.requestId.toString(), expectedRecipientVersion: 1, declineReason: 'Stale', now: f.now }),
+          stack.services.quotations.declineRequest({ actor: f.workshops[0].artisanActor, requestId: f.requestId.toString(), expectedRecipientVersion: 1, declineReason: 'Stale', now: f.now }),
           409,
           'CONCURRENCY_CONFLICT',
         ),
@@ -109,7 +109,7 @@ describe.skipIf(!testUrl)('Persistence Concurrency, Idempotency & Stale Version 
       const w = f.workshops[0];
       expect(
         await expectRejectsProblem(
-          stack.useCases.startProduction.execute({ actor: w.artisanActor, allocationId: w.allocationId!.toString(), expectedAllocationVersion: 1, now: f.now }),
+          stack.services.fulfillment.startProduction({ actor: w.artisanActor, allocationId: w.allocationId!.toString(), expectedAllocationVersion: 1, now: f.now }),
           409,
           'CONCURRENCY_CONFLICT',
         ),

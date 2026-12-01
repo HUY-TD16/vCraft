@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { TradingMutationOptions } from '../../../src/modules/trading/adapters/http';
 import { ConcurrencyConflictError, IdempotencyConflictError, InvalidStateTransitionError } from '../../../src/modules/trading/domain';
 import { WorkshopSuspended } from '../../../src/modules/workshops/domain/errors/workshop-suspended';
 import type { IWorkshopContract } from '../../../src/modules/workshops/public/contracts/workshop.contract';
@@ -14,7 +13,6 @@ import {
   expectHttpProblem,
   expectRejectsProblem,
   gateMethod,
-  invokeThroughTradingInterceptor,
   runGatedRace,
   withSeededFixture,
   type PgTestContext,
@@ -34,7 +32,7 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
       const gate = createDeferred<void>();
       const { acceptWorkflow } = await createPgTradingStack(ctx.db, ctx.txRunner, { allocationRepo: gateMethod(base.repos.allocationRepo, 'create', gate) });
       const [acceptRes, withdrawRes] = await runGatedRace(gate, acceptWorkflow.execute(acceptInputFor(f)), () =>
-        base.useCases.withdraw.execute({
+        base.services.quotations.withdrawQuote({
           actor: f.workshops[0].artisanActor,
           requestId: f.requestId.toString(),
           expectedRecipientVersion: 2,
@@ -54,10 +52,10 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
     await withSeededFixture(ctx.db, { requestStatus: 'artisans_bidding', requestVersion: 2 }, async (f) => {
       const base = await createPgTradingStack(ctx.db, ctx.txRunner);
       const gate = createDeferred<void>();
-      const { useCases } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRepo: gateMethod(base.repos.quoteRepo, 'update', gate) });
+      const { services } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRepo: gateMethod(base.repos.quoteRepo, 'update', gate) });
       const [withdrawRes, acceptRes] = await runGatedRace(
         gate,
-        useCases.withdraw.execute({
+        services.quotations.withdrawQuote({
           actor: f.workshops[0].artisanActor,
           requestId: f.requestId.toString(),
           expectedRecipientVersion: 2,
@@ -124,10 +122,10 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
     await withSeededFixture(ctx.db, opts, async (f) => {
       const base = await createPgTradingStack(ctx.db, ctx.txRunner);
       const gate = createDeferred<void>();
-      const { useCases } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRequestRepo: gateMethod(base.repos.quoteRequestRepo, 'update', gate) });
+      const { services } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRequestRepo: gateMethod(base.repos.quoteRequestRepo, 'update', gate) });
       const [cancelRes, confirmRes] = await runGatedRace(
         gate,
-        useCases.adminCancel.execute({
+        services.quoteRequests.cancelByAdmin({
           actor: f.adminActor,
           requestId: f.requestId.toString(),
           expectedRequestVersion: 4,
@@ -135,7 +133,7 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
           goodsHandlingNote: 'Hai bên đối soát ngoài hệ thống',
           now: f.now,
         }),
-        () => base.useCases.confirmDelivery.execute({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, now: f.now }),
+        () => base.services.fulfillment.confirmDeliveryByBuyer({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, now: f.now }),
       );
       expect(cancelRes.status).toBe('fulfilled');
       expect(confirmRes.status).toBe('rejected');
@@ -149,12 +147,12 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
     await withSeededFixture(ctx.db, opts, async (f) => {
       const base = await createPgTradingStack(ctx.db, ctx.txRunner);
       const gate = createDeferred<void>();
-      const { useCases } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRequestRepo: gateMethod(base.repos.quoteRequestRepo, 'update', gate) });
+      const { services } = await createPgTradingStack(ctx.db, ctx.txRunner, { quoteRequestRepo: gateMethod(base.repos.quoteRequestRepo, 'update', gate) });
       const [confirmRes, cancelRes] = await runGatedRace(
         gate,
-        useCases.confirmDelivery.execute({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, now: f.now }),
+        services.fulfillment.confirmDeliveryByBuyer({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, now: f.now }),
         () =>
-          base.useCases.adminCancel.execute({
+          base.services.quoteRequests.cancelByAdmin({
             actor: f.adminActor,
             requestId: f.requestId.toString(),
             expectedRequestVersion: 4,
@@ -167,37 +165,43 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
       expect(cancelRes.status).toBe('rejected');
       expectHttpProblem((cancelRes as PromiseRejectedResult).reason, 409, 'CONCURRENCY_CONFLICT');
       await expectRejectsProblem(
-        base.useCases.adminCancel.execute({ actor: f.adminActor, requestId: f.requestId.toString(), expectedRequestVersion: 5, cancelReason: 'Thử hủy Delivered', goodsHandlingNote: 'N/A', now: f.now }),
+        base.services.quoteRequests.cancelByAdmin({ actor: f.adminActor, requestId: f.requestId.toString(), expectedRequestVersion: 5, cancelReason: 'Thử hủy Delivered', goodsHandlingNote: 'N/A', now: f.now }),
         422,
         'INVALID_STATE',
       );
     });
   });
 
-  it('4. Concurrent same X-Idempotency-Key through TradingMutationInterceptor & AcceptQuotationWorkflow (BR-27)', async () => {
-    // Part A: Same key + same payload via TradingMutationInterceptor -> 1 commit + 1 replay
+  it('4. Concurrent same X-Idempotency-Key through TradingIdempotencyService.executeHttpMutation & AcceptQuotationWorkflow (BR-27)', async () => {
+    // Part A: Same key + same payload via executeHttpMutation -> 1 commit + 1 replay
     await withSeededFixture(ctx.db, { requestStatus: 'in_production', requestVersion: 4, allocationStatus: 'handed_over', allocationVersion: 3 }, async (f) => {
-      const { interceptor, useCases } = await createPgTradingStack(ctx.db, ctx.txRunner);
+      const { idempotencyService, services } = await createPgTradingStack(ctx.db, ctx.txRunner);
       const waitBoth = createBarrier(2);
       const sharedKey = randomUUID();
-      const options: TradingMutationOptions = { action: 'confirm_delivery', objectType: 'QuoteRequest', objectIdParam: 'id', expectedVersionField: 'expected_request_version' };
       const runOnce = () =>
-        invokeThroughTradingInterceptor({
-          interceptor,
-          options,
+        idempotencyService.executeHttpMutation({
           actor: f.buyerActor,
-          objectId: f.requestId.toString(),
           idempotencyKey: sharedKey,
-          body: { expected_request_version: 4 },
-          handler: async (tx) => {
+          action: 'confirm_delivery',
+          objectType: 'QuoteRequest',
+          objectId: f.requestId.toString(),
+          payload: { expected_request_version: 4 },
+          now: f.now,
+          execute: async (tx) => {
             await waitBoth();
-            const out = await useCases.confirmDelivery.execute({ actor: f.buyerActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, now: f.now, tx });
-            return { data: out.request, currentState: out.currentState };
+            const out = await services.fulfillment.confirmDeliveryByBuyer({
+              actor: f.buyerActor,
+              requestId: f.requestId.toString(),
+              expectedRequestVersion: 4,
+              now: f.now,
+              tx,
+            });
+            return { result: out.request, currentState: out.currentState };
           },
         });
       const [r1, r2] = await Promise.all([runOnce(), runOnce()]);
       expect(r1.data).toEqual(r2.data);
-      expect([r1.metadata?.operation?.replayed, r2.metadata?.operation?.replayed].sort()).toEqual([false, true]);
+      expect([r1.replayed, r2.replayed].sort()).toEqual([false, true]);
       expect(await ctx.db.statusLog.count({ where: { request_id: f.requestId, event_type: 'received_by_buyer' } })).toBe(1);
     });
 
@@ -216,14 +220,14 @@ describe.skipIf(!testUrl)('Trading Workflow Concurrency Races on PostgreSQL (BR-
 
   it('5. Idempotency replay after state progression returns original snapshot + fresh current_state (BR-27)', async () => {
     await withSeededFixture(ctx.db, { requestStatus: 'artisans_bidding', requestVersion: 2 }, async (f) => {
-      const { acceptWorkflow, useCases } = await createPgTradingStack(ctx.db, ctx.txRunner);
+      const { acceptWorkflow, services } = await createPgTradingStack(ctx.db, ctx.txRunner);
       const input = acceptInputFor(f, { idempotencyKey: randomUUID() });
       const initial = await acceptWorkflow.execute(input);
       expect(initial.operation?.replayed).toBe(false);
 
-      await useCases.startProduction.execute({ actor: f.workshops[0].artisanActor, allocationId: initial.data.allocations[0].id, expectedAllocationVersion: 1, now: new Date(f.now.getTime() + 60_000) });
+      await services.fulfillment.startProduction({ actor: f.workshops[0].artisanActor, allocationId: initial.data.allocations[0].id, expectedAllocationVersion: 1, now: new Date(f.now.getTime() + 60_000) });
       const cancelTime = new Date(f.now.getTime() + 120_000);
-      await useCases.adminCancel.execute({ actor: f.adminActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, cancelReason: 'Hủy sau sản xuất', goodsHandlingNote: 'Chưa giao', now: cancelTime });
+      await services.quoteRequests.cancelByAdmin({ actor: f.adminActor, requestId: f.requestId.toString(), expectedRequestVersion: 4, cancelReason: 'Hủy sau sản xuất', goodsHandlingNote: 'Chưa giao', now: cancelTime });
 
       const replayed = await acceptWorkflow.execute({ ...input, now: new Date(f.now.getTime() + 180_000) });
       expect(replayed.operation?.replayed).toBe(true);

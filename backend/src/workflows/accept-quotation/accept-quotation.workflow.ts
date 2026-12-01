@@ -1,4 +1,3 @@
-import { assertTradingActor } from '../../modules/trading/application/helpers/trading-actor.helper';
 import type {
   TransactionContext,
   TransactionRunner,
@@ -8,24 +7,22 @@ import type {
   Id,
   TrustedActor,
 } from '../../common/application/types/contract-types';
-import { BusinessRuleException } from '../../common/domain/errors/business-rule.exception';
 import type { IWorkshopContract } from '../../modules/workshops/public/contracts/workshop.contract';
-import type {
-  AcceptanceCurrentStateDto,
-  AcceptanceDto,
-  AcceptanceInput,
-  AcceptanceOperationDto,
-  ITradingContract,
-} from '../../modules/trading/public';
 import {
   EntityId,
   InvalidTradingInputError,
-  TradingDomainError,
-  TradingPermissionDeniedError,
   TradingResourceNotFoundError,
   Version,
+  assertTradingActor,
+  isConcurrentRaceDomainError,
+  isIdempotencyUniqueRaceError,
   validateUuidV4,
-} from '../../modules/trading/domain';
+  type AcceptanceCurrentStateDto,
+  type AcceptanceDto,
+  type AcceptanceInput,
+  type AcceptanceOperationDto,
+  type ITradingContract,
+} from '../../modules/trading/public';
 
 export interface AcceptQuotationWorkflowInput {
   readonly actor: TrustedActor | AuthenticatedActor;
@@ -44,33 +41,6 @@ export interface AcceptQuotationWorkflowResult {
   readonly operation?: AcceptanceOperationDto;
 }
 
-function isP2002Error(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    return false;
-  }
-  const err = error as Record<string, unknown>;
-  if (err.code === 'P2002') {
-    return true;
-  }
-  if (
-    typeof err.message === 'string' &&
-    (err.message.includes('P2002') ||
-      err.message.toLowerCase().includes('unique constraint'))
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function isConcurrentRaceDomainError(error: unknown): boolean {
-  return (
-    error instanceof BusinessRuleException &&
-    (error.code === 'CONCURRENCY_CONFLICT' ||
-      error.code === 'INVALID_STATE' ||
-      error.code === 'BIDDING_CLOSED')
-  );
-}
-
 /**
  * Cross-module workflow coordinating `Trading` (`ITradingContract`) and `Workshops`
  * (`IWorkshopContract`) for direct 100% quote acceptance (`UC-19`, `BR-16`, `BR-20`,
@@ -79,7 +49,7 @@ function isConcurrentRaceDomainError(error: unknown): boolean {
  * Enforces deterministic locking order:
  * `Workshop` (`lockAndAssertActive`) -> `QuoteRequest` -> `RequestRecipient` -> `Quote`.
  *
- * Reuses `input.tx` when invoked inside `TradingMutationInterceptor` so no nested
+ * Reuses `input.tx` when invoked inside an active transaction so no nested
  * transaction is opened.
  */
 export class AcceptQuotationWorkflow {
@@ -248,7 +218,7 @@ export class AcceptQuotationWorkflow {
     } catch (error: unknown) {
       if (
         normalizedIdempotencyKey !== undefined &&
-        (isP2002Error(error) || isConcurrentRaceDomainError(error))
+        (isIdempotencyUniqueRaceError(error) || isConcurrentRaceDomainError(error))
       ) {
         const replay = await this.txRunner.run((replayTx) =>
           this.tradingContract.findAcceptanceReplay(

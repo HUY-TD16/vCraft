@@ -2,12 +2,10 @@ import type { TransactionContext } from '../../../../../common/application/ports
 import type { Id } from '../../../../../common/application/types/contract-types';
 import type {
   Allocation,
-  AllocationBatchLink,
   AllocationLogRecord,
   ContactEditRecord,
   Quote,
   QuoteRequest,
-  QuoteSnapshotData,
   RecipientResponseRecord,
   RecipientResponseStatus,
   RequestRecipient,
@@ -16,41 +14,24 @@ import type {
 } from '../../../domain';
 import type {
   ActorDto,
-  AllocationBatchDto,
   AllocationDto,
-  AllocationEventDto,
   AllocationStatus,
   BuyerRequestSummaryDto,
   CategoryRefDto,
-  ContactEventDto,
   CreateIdempotencyRecordInput,
   IdempotencyScopeKey,
   InvitedRequestDto,
-  PersistedAllocationLogRecord,
-  PersistedContactEditRecord,
   PersistedIdempotencyRecord,
-  PersistedRecipientResponseRecord,
   PersistedStatusLogRecord,
-  RecipientEventDto,
-  RequestEventDto,
   WorkshopRefDto,
 } from '../../dtos/trading-persistence.dtos';
 
 export const QUOTE_REQUEST_REPOSITORY = Symbol('QUOTE_REQUEST_REPOSITORY');
-export const CONTACT_EDIT_HISTORY_REPOSITORY = Symbol(
-  'CONTACT_EDIT_HISTORY_REPOSITORY',
-);
 export const REQUEST_RECIPIENT_REPOSITORY = Symbol(
   'REQUEST_RECIPIENT_REPOSITORY',
 );
-export const RECIPIENT_RESPONSE_HISTORY_REPOSITORY = Symbol(
-  'RECIPIENT_RESPONSE_HISTORY_REPOSITORY',
-);
 export const QUOTE_REPOSITORY = Symbol('QUOTE_REPOSITORY');
 export const ALLOCATION_REPOSITORY = Symbol('ALLOCATION_REPOSITORY');
-export const ALLOCATION_BATCH_REPOSITORY = Symbol('ALLOCATION_BATCH_REPOSITORY');
-export const ALLOCATION_LOG_REPOSITORY = Symbol('ALLOCATION_LOG_REPOSITORY');
-export const STATUS_LOG_REPOSITORY = Symbol('STATUS_LOG_REPOSITORY');
 export const IDEMPOTENCY_RECORD_REPOSITORY = Symbol(
   'IDEMPOTENCY_RECORD_REPOSITORY',
 );
@@ -182,6 +163,7 @@ export interface FindArtisanQuoteRequestsInput {
   readonly page: number;
   readonly limit: number;
   readonly status?: RequestStatus | string | readonly string[];
+  readonly cancelled?: boolean;
   readonly responseStatus?: string;
   readonly sortBy?: string;
   readonly order?: 'asc' | 'desc';
@@ -192,36 +174,6 @@ export interface FindArtisanQuoteRequestsInput {
 export interface FindArtisanQuoteRequestsResult {
   readonly items: readonly InvitedRequestDto[];
   readonly total: number;
-}
-
-export interface FindContactEventsInput {
-  readonly requestId: Id;
-  readonly page?: number;
-  readonly limit?: number;
-}
-
-export interface FindContactEventsResult {
-  readonly rows: readonly ContactEventDto[];
-  readonly totalRecords: number;
-}
-
-export interface IContactEditHistoryRepository {
-  create(
-    record: ContactEditRecord & { readonly id?: Id },
-    tx: TransactionContext,
-  ): Promise<PersistedContactEditRecord>;
-  listByRequestId(
-    requestId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly PersistedContactEditRecord[]>;
-  listEventsByRequestId(
-    requestId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly ContactEventDto[]>;
-  findEventsWithPagination(
-    input: FindContactEventsInput,
-    tx?: TransactionContext,
-  ): Promise<FindContactEventsResult>;
 }
 
 export interface IRequestRecipientRepository {
@@ -283,41 +235,6 @@ export interface IRequestRecipientRepository {
     readonly rows: readonly RequestRecipientDetailItem[];
     readonly totalRecords: number;
   }>;
-}
-
-export interface FindRecipientResponseEventsInput {
-  readonly recipientId: Id;
-  readonly page?: number;
-  readonly limit?: number;
-}
-
-export interface FindRecipientResponseEventsResult {
-  readonly rows: readonly RecipientEventDto[];
-  readonly totalRecords: number;
-}
-
-export interface IRecipientResponseHistoryRepository {
-  create(
-    record: RecipientResponseRecord & { readonly id?: Id },
-    tx: TransactionContext,
-  ): Promise<PersistedRecipientResponseRecord>;
-  listByRecipientId(
-    recipientId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly PersistedRecipientResponseRecord[]>;
-  listEventsByRecipientId(
-    recipientId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly RecipientEventDto[]>;
-  findEventsWithPagination(
-    input: FindRecipientResponseEventsInput,
-    tx?: TransactionContext,
-  ): Promise<FindRecipientResponseEventsResult>;
-  findSnapshotByQuoteVersion(
-    quoteId: Id,
-    quoteVersion: number,
-    tx: TransactionContext,
-  ): Promise<QuoteSnapshotData | null>;
 }
 
 export interface FindQuotesWithDetailsInput {
@@ -472,106 +389,6 @@ export interface IAllocationRepository {
     allocationIds: readonly Id[],
     tx: TransactionContext,
   ): Promise<readonly Allocation[]>;
-}
-
-export interface FindAllocationBatchesInput {
-  readonly allocationId: Id;
-  readonly page?: number;
-  readonly limit?: number;
-}
-
-export interface FindAllocationBatchesResult {
-  readonly rows: readonly AllocationBatchDto[];
-  readonly totalRecords: number;
-}
-
-export interface IAllocationBatchRepository {
-  replaceForAllocation(
-    input: {
-      readonly allocationId: Id;
-      readonly workshopId: Id;
-      readonly links: readonly AllocationBatchLink[];
-    },
-    tx: TransactionContext,
-  ): Promise<readonly AllocationBatchLink[]>;
-  listByAllocationId(
-    allocationId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly AllocationBatchLink[]>;
-  findBatchesWithPagination(
-    input: FindAllocationBatchesInput,
-    tx?: TransactionContext,
-  ): Promise<FindAllocationBatchesResult>;
-}
-
-export interface FindAllocationLogEventsInput {
-  readonly allocationId: Id;
-  readonly page?: number;
-  readonly limit?: number;
-}
-
-export interface FindAllocationLogEventsResult {
-  readonly rows: readonly AllocationEventDto[];
-  readonly totalRecords: number;
-}
-
-export interface IAllocationLogRepository {
-  create(
-    record: AllocationLogRecord & { readonly id?: Id },
-    tx: TransactionContext,
-  ): Promise<PersistedAllocationLogRecord>;
-  createMany(
-    records: readonly (AllocationLogRecord & { readonly id?: Id })[],
-    tx: TransactionContext,
-  ): Promise<readonly PersistedAllocationLogRecord[]>;
-  listByAllocationId(
-    allocationId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly PersistedAllocationLogRecord[]>;
-  listEventsByAllocationId(
-    allocationId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly AllocationEventDto[]>;
-  findEventsWithPagination(
-    input: FindAllocationLogEventsInput,
-    tx?: TransactionContext,
-  ): Promise<FindAllocationLogEventsResult>;
-}
-
-export interface FindStatusLogEventsInput {
-  readonly requestId: Id;
-  readonly page?: number;
-  readonly limit?: number;
-}
-
-export interface FindStatusLogEventsResult {
-  readonly rows: readonly RequestEventDto[];
-  readonly totalRecords: number;
-  readonly items: readonly RequestEventDto[];
-  readonly total: number;
-}
-
-export interface IStatusLogRepository {
-  create(
-    record: StatusLogRecord & { readonly id?: Id },
-    tx: TransactionContext,
-  ): Promise<PersistedStatusLogRecord>;
-  createMany(
-    records: readonly (StatusLogRecord & { readonly id?: Id })[],
-    tx: TransactionContext,
-  ): Promise<readonly PersistedStatusLogRecord[]>;
-  listByRequestId(
-    requestId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly PersistedStatusLogRecord[]>;
-  listEventsByRequestId(
-    requestId: Id,
-    tx: TransactionContext,
-  ): Promise<readonly RequestEventDto[]>;
-  findEventsWithPagination(
-    input: FindStatusLogEventsInput,
-    tx?: TransactionContext,
-  ): Promise<FindStatusLogEventsResult>;
 }
 
 export interface IIdempotencyRecordRepository {

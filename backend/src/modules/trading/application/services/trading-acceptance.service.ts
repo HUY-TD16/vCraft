@@ -8,15 +8,16 @@ import type {
 import type { IWorkshopContract } from '../../../workshops/public/contracts/workshop.contract';
 import {
   Allocation,
+  AllocationNotFoundError,
+  type BatchLinkCandidateInput,
   ConcurrencyConflictError,
   EntityId,
   InvalidStateTransitionError,
   InvalidTradingInputError,
+  Quantity,
   QuoteRequestNotFoundError,
   TRADING_INVARIANTS,
-  TradingDomainError,
   TradingIdempotencyPolicy,
-  TradingPermissionDeniedError,
   TradingResourceNotFoundError,
   Version,
 } from '../../domain';
@@ -33,11 +34,23 @@ import type {
 import type {
   AcceptanceExecutionOptions,
   AcceptanceInput,
+  ExecuteIdempotentContractInput,
+  ExecuteIdempotentContractResult,
   ITradingContract,
+  LinkBatchItemContractInput,
+  LinkBatchesCommitInput,
+  LinkBatchesContractInput,
+  LinkBatchesContractResult,
+  LinkBatchesPrepareResult,
+  SendRequestCommitInput,
+  SendRequestContractInput,
+  SendRequestContractResult,
 } from '../../public/contracts/trading.contract';
 import type {
+  TradingCurrentStateDto,
   WorkshopRefDto,
 } from '../dtos/trading-persistence.dtos';
+import { QuoteRequestMapper } from '../mappers/quote-request.mapper';
 import type {
   IAllocationRepository,
   IIdempotencyRecordRepository,
@@ -45,8 +58,15 @@ import type {
   IQuoteRequestRepository,
   IRequestRecipientRepository,
 } from '../ports/repositories/trading-repositories.port';
+import type { TradingIdempotencyService } from './trading-idempotency.service';
 
 const DEFAULT_IDEMPOTENCY_TTL_HOURS = 24;
+const MAX_BATCH_LINKS_PER_REQUEST = 100;
+
+interface NormalizedBatchLinkItem {
+  readonly batch_id: Id;
+  readonly linked_quantity: number;
+}
 
 export interface ExecuteAcceptanceInternalInput
   extends AcceptanceExecutionOptions {
@@ -64,7 +84,7 @@ export interface ExecuteAcceptanceResult {
 
 /**
  * Application service implementing `ITradingContract` (`docs/contracts/backend.md`,
- * `UC-19`, `BR-16`, `BR-20`, `BR-27`, `SEC-06`, `SEC-13`).
+ * `UC-15`, `UC-19`, `UC-23`, `BR-16`, `BR-20`, `BR-24`, `BR-27`, `SEC-06`, `SEC-13`).
  */
 export class TradingAcceptanceService implements ITradingContract {
   constructor(
@@ -74,6 +94,7 @@ export class TradingAcceptanceService implements ITradingContract {
     private readonly allocationRepo: IAllocationRepository,
     private readonly idempotencyRepo: IIdempotencyRecordRepository,
     private readonly workshopContract?: IWorkshopContract,
+    private readonly idempotencyService?: TradingIdempotencyService,
   ) {}
 
   async findAcceptanceReplay(
@@ -172,8 +193,6 @@ export class TradingAcceptanceService implements ITradingContract {
     Version.of(input.expectedQuoteVersion, 'expected_quote_version');
     this.requireWorkshopContract();
 
-    // Pre-read without locks to verify Buyer ownership and discover workshopId
-    // before acquiring the cross-module Workshop lock (data-design.md §4.2).
     const request = await this.quoteRequestRepo.findById(requestId, tx);
     if (!request || request.buyer_id !== actorId) {
       throw new QuoteRequestNotFoundError('QuoteRequest was not found.');
@@ -265,7 +284,7 @@ export class TradingAcceptanceService implements ITradingContract {
 
   /**
    * Executes the core locked acceptance mutation inside an active transaction.
-   * Used directly when `TradingMutationInterceptor` owns `IdempotencyRecord` persistence.
+   * Used directly when an outer transaction owns `IdempotencyRecord` persistence.
    */
   async executeAcceptance(
     input: ExecuteAcceptanceInternalInput,
@@ -284,8 +303,6 @@ export class TradingAcceptanceService implements ITradingContract {
     ).value;
     const workshopContract = this.requireWorkshopContract();
 
-    // Strict lock acquisition order (`data-design.md` §4.2, `TradingLockOrderingPolicy`):
-    // (Workshop already locked by workflow) -> QuoteRequest -> RequestRecipient -> Quote
     const lockedRequest = await this.quoteRequestRepo.lockById(requestId, tx);
     if (!lockedRequest || lockedRequest.buyer_id !== actorId) {
       throw new QuoteRequestNotFoundError('QuoteRequest was not found.');
@@ -331,10 +348,6 @@ export class TradingAcceptanceService implements ITradingContract {
       );
     }
 
-    // Validate request cancellation before optimistic version (matching `QuoteRequest.markBuyerAccepted`
-    // at `quote-request.entity.ts:916-917` and `concurrency-optimistic.challenger.spec.ts:824-829`),
-    // and check `expectedRequestVersion` BEFORE `lockedQuote.acceptDirect` so non-cancelled concurrent
-    // updates (e.g., `buyer_accepted`) return 409 CONCURRENCY_CONFLICT rather than 422 INVALID_STATE.
     lockedRequest.assertNotCancelled();
     lockedRequest.assertVersionMatches(expectedRequestVersion);
 
@@ -364,7 +377,6 @@ export class TradingAcceptanceService implements ITradingContract {
 
     const now = input.now ?? new Date();
 
-    // Domain transition for Quote (`UC-19`, `BR-16`, `BR-20`)
     const { quote: acceptedQuote, recipientHistory } = lockedQuote.acceptDirect(
       {
         request: lockedRequest,
@@ -376,7 +388,6 @@ export class TradingAcceptanceService implements ITradingContract {
       },
     );
 
-    // Domain transition for QuoteRequest (closes bidding if open, marks buyer_accepted)
     const { request: acceptedRequest, statusLogs } =
       lockedRequest.markBuyerAccepted({
         buyerId: actorId,
@@ -384,7 +395,6 @@ export class TradingAcceptanceService implements ITradingContract {
         now,
       });
 
-    // Create 1 Allocation (`status: 'not_started'`, `version: 1`, `quantity = request.quantity`)
     const { allocation, log: allocationLog } =
       Allocation.createFromAcceptedQuote({
         id: '1',
@@ -398,7 +408,6 @@ export class TradingAcceptanceService implements ITradingContract {
         now,
       });
 
-    // Persist atomically within `tx`
     const savedQuote = await this.quoteRepo.update(
       {
         quote: acceptedQuote,
@@ -483,6 +492,566 @@ export class TradingAcceptanceService implements ITradingContract {
       data: acceptanceDto,
       currentState,
     };
+  }
+
+  async prepareSendRequest(
+    input: SendRequestContractInput,
+    tx: TransactionContext,
+  ): Promise<{ readonly categoryId: Id }> {
+    assertTradingActor(input.actor, {
+      expectedRole: 'buyer',
+      tempPasswordMessage: 'Temporary password session cannot send quote requests.',
+      roleDeniedMessage: 'Only buyers can send quote requests.',
+    });
+    const actorId = EntityId.of(input.actor.accountId, 'accountId').value;
+    const requestId = EntityId.of(input.requestId, 'id').value;
+    Version.of(input.expectedRequestVersion, 'expected_request_version');
+
+    const draft = await this.quoteRequestRepo.findById(requestId, tx);
+    if (!draft) {
+      throw new QuoteRequestNotFoundError(
+        `QuoteRequest ${requestId} was not found.`,
+        { entity: 'QuoteRequest', id: requestId },
+      );
+    }
+
+    draft.assertOwner(actorId);
+
+    if (!draft.category_id) {
+      throw new InvalidTradingInputError(
+        'category_id is required before sending a QuoteRequest.',
+        { field: 'category_id' },
+      );
+    }
+
+    return { categoryId: draft.category_id };
+  }
+
+  async commitSendRequest(
+    input: SendRequestCommitInput,
+    tx: TransactionContext,
+  ): Promise<SendRequestContractResult> {
+    assertTradingActor(input.actor, {
+      expectedRole: 'buyer',
+      tempPasswordMessage: 'Temporary password session cannot send quote requests.',
+      roleDeniedMessage: 'Only buyers can send quote requests.',
+    });
+    const actorId = EntityId.of(input.actor.accountId, 'accountId').value;
+    const requestId = EntityId.of(input.requestId, 'id').value;
+    const expectedVersion = Version.of(
+      input.expectedRequestVersion,
+      'expected_request_version',
+    ).value;
+
+    const lockedRequest = await this.quoteRequestRepo.lockById(requestId, tx);
+    if (!lockedRequest) {
+      throw new QuoteRequestNotFoundError(
+        `QuoteRequest ${requestId} was not found.`,
+        { entity: 'QuoteRequest', id: requestId },
+      );
+    }
+
+    lockedRequest.assertOwner(actorId);
+
+    if (!lockedRequest.category_id) {
+      throw new InvalidTradingInputError(
+        'category_id is required before sending a QuoteRequest.',
+        { field: 'category_id' },
+      );
+    }
+
+    if (lockedRequest.category_id !== input.expectedCategoryId) {
+      throw new ConcurrencyConflictError(
+        'QuoteRequest category_id changed concurrently while acquiring locks.',
+        {
+          invariant: TRADING_INVARIANTS.INV_05_CONCURRENCY_AND_IDEMPOTENCY,
+          entity: 'QuoteRequest',
+        },
+      );
+    }
+
+    if (input.assertEligibleWorkshops) {
+      await input.assertEligibleWorkshops(
+        lockedRequest.category_id,
+        input.eligibleWorkshopIds,
+        tx,
+      );
+    }
+
+    const now = input.now ?? new Date();
+    const { request: updated, statusLog, recipientWorkshopIds } =
+      lockedRequest.sendToArtisans({
+        buyerId: actorId,
+        expectedVersion,
+        eligibleWorkshopIds: input.eligibleWorkshopIds,
+        now,
+      });
+
+    const saved = await this.quoteRequestRepo.update(
+      {
+        request: updated,
+        expectedVersion,
+        statusLogs: [statusLog],
+      },
+      tx,
+    );
+
+    await this.recipientRepo.createMany(
+      recipientWorkshopIds.map((workshopId) => ({
+        request_id: updated.id,
+        workshop_id: workshopId,
+        sent_at: now,
+      })),
+      tx,
+    );
+
+    const detail =
+      typeof this.quoteRequestRepo.findDetailById === 'function'
+        ? await this.quoteRequestRepo.findDetailById(saved.id, tx)
+        : null;
+
+    const buyerRequestDto =
+      QuoteRequestMapper.fromDetailOrEntityToBuyerOrAdminDto({
+        detail,
+        fallbackEntity: saved,
+        now,
+      });
+
+    const currentState: TradingCurrentStateDto = Object.freeze({
+      request: Object.freeze({
+        id: saved.id,
+        status: saved.status,
+        version: saved.version,
+        cancelled_at: saved.cancelled_at
+          ? saved.cancelled_at.toISOString()
+          : null,
+      }),
+    });
+
+    return {
+      id: saved.id,
+      status: saved.status,
+      version: saved.version,
+      cancelled_at: saved.cancelled_at ? saved.cancelled_at.toISOString() : null,
+      request: buyerRequestDto,
+      currentState,
+    };
+  }
+
+  async prepareLinkBatches(
+    input: LinkBatchesContractInput,
+    tx: TransactionContext,
+  ): Promise<LinkBatchesPrepareResult> {
+    assertTradingActor(input.actor, {
+      expectedRole: 'artisan',
+      tempPasswordMessage:
+        'Temporary password session cannot link batches to allocations.',
+      roleDeniedMessage:
+        'Only artisans can link production batches to allocations.',
+      requireWorkshop: true,
+      workshopDeniedMessage: 'Artisan actor is not associated with any workshop.',
+    });
+
+    const workshopId = EntityId.of(input.actor.workshopId, 'workshopId').value;
+    const allocationId = EntityId.of(input.allocationId, 'id').value;
+    const expectedVersion = Version.of(
+      input.expectedAllocationVersion,
+      'expected_allocation_version',
+    ).value;
+    const normalizedLinks = this.normalizeBatchLinkItems(input.links);
+
+    const preAllocation = await this.allocationRepo.findById(allocationId, tx);
+    if (!preAllocation || preAllocation.workshop_id !== workshopId) {
+      throw new AllocationNotFoundError('Allocation was not found.', {
+        entity: 'Allocation',
+        id: allocationId,
+      });
+    }
+
+    const lockedRequest = await this.quoteRequestRepo.lockById(
+      preAllocation.request_id,
+      tx,
+    );
+    if (!lockedRequest) {
+      throw new QuoteRequestNotFoundError(
+        `QuoteRequest ${preAllocation.request_id} was not found.`,
+        { entity: 'QuoteRequest', id: preAllocation.request_id },
+      );
+    }
+
+    const lockedAllocation = await this.allocationRepo.lockById(
+      allocationId,
+      tx,
+    );
+    if (!lockedAllocation || lockedAllocation.workshop_id !== workshopId) {
+      throw new AllocationNotFoundError('Allocation was not found.', {
+        entity: 'Allocation',
+        id: allocationId,
+      });
+    }
+
+    if (lockedAllocation.request_id !== lockedRequest.id) {
+      throw new ConcurrencyConflictError(
+        `Allocation ${allocationId} request reference changed concurrently.`,
+        {
+          invariant: TRADING_INVARIANTS.INV_05_CONCURRENCY_AND_IDEMPOTENCY,
+          entity: 'Allocation',
+        },
+      );
+    }
+
+    lockedRequest.assertNotCancelled();
+    if (
+      lockedRequest.status !== 'in_production' &&
+      lockedRequest.status !== 'buyer_accepted'
+    ) {
+      throw new InvalidStateTransitionError(
+        `Cannot modify batch links on Allocation when QuoteRequest status is "${lockedRequest.status}".`,
+        {
+          invariant: TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+          entity: 'QuoteRequest',
+        },
+      );
+    }
+
+    lockedAllocation.assertWorkshopOwner(workshopId);
+    lockedAllocation.assertVersionMatches(expectedVersion);
+
+    if (lockedAllocation.status !== 'in_production') {
+      throw new InvalidStateTransitionError(
+        `Batch links can only be modified while Allocation is in "in_production" status (current: "${lockedAllocation.status}").`,
+        {
+          invariant: TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+          entity: 'Allocation',
+        },
+      );
+    }
+
+    const seenBatchIds = new Set<string>();
+    let totalLinkedQuantity = 0n;
+    for (const link of normalizedLinks) {
+      if (seenBatchIds.has(link.batch_id)) {
+        throw new InvalidTradingInputError(
+          `Duplicate batch_id (${link.batch_id}) in links payload.`,
+          {
+            invariant:
+              TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+            field: 'batch_id',
+          },
+        );
+      }
+      seenBatchIds.add(link.batch_id);
+      totalLinkedQuantity += BigInt(link.linked_quantity);
+    }
+
+    if (totalLinkedQuantity > BigInt(lockedAllocation.quantity)) {
+      throw new InvalidTradingInputError(
+        `Total linked_quantity (${totalLinkedQuantity.toString()}) cannot exceed Allocation quantity (${lockedAllocation.quantity}).`,
+        {
+          invariant:
+            TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+          field: 'linked_quantity',
+        },
+      );
+    }
+
+    return {
+      allocationId,
+      workshopId,
+      batchIds: normalizedLinks.map((item) => item.batch_id),
+    };
+  }
+
+  async commitLinkBatches(
+    input: LinkBatchesCommitInput,
+    tx: TransactionContext,
+  ): Promise<LinkBatchesContractResult> {
+    assertTradingActor(input.actor, {
+      expectedRole: 'artisan',
+      tempPasswordMessage:
+        'Temporary password session cannot link batches to allocations.',
+      roleDeniedMessage:
+        'Only artisans can link production batches to allocations.',
+      requireWorkshop: true,
+      workshopDeniedMessage: 'Artisan actor is not associated with any workshop.',
+    });
+
+    const actorId = EntityId.of(input.actor.accountId, 'accountId').value;
+    const workshopId = EntityId.of(input.actor.workshopId, 'workshopId').value;
+    const allocationId = EntityId.of(input.allocationId, 'id').value;
+    const expectedVersion = Version.of(
+      input.expectedAllocationVersion,
+      'expected_allocation_version',
+    ).value;
+    const normalizedLinks = this.normalizeBatchLinkItems(input.links);
+
+    const lockedAllocation =
+      (await this.allocationRepo.findById(allocationId, tx)) ??
+      (await this.allocationRepo.lockById(allocationId, tx));
+    if (!lockedAllocation || lockedAllocation.workshop_id !== workshopId) {
+      throw new AllocationNotFoundError('Allocation was not found.', {
+        entity: 'Allocation',
+        id: allocationId,
+      });
+    }
+
+    const lockedRequest =
+      (await this.quoteRequestRepo.findById(lockedAllocation.request_id, tx)) ??
+      (await this.quoteRequestRepo.lockById(lockedAllocation.request_id, tx));
+    if (!lockedRequest) {
+      throw new QuoteRequestNotFoundError(
+        `QuoteRequest ${lockedAllocation.request_id} was not found.`,
+        { entity: 'QuoteRequest', id: lockedAllocation.request_id },
+      );
+    }
+
+    const publishedBatchIds = new Set<string>();
+    const candidateInputs: BatchLinkCandidateInput[] = [];
+
+    if (normalizedLinks.length > 0) {
+      const verifiedById = new Map<
+        string,
+        LinkBatchesCommitInput['verifiedBatches'][number]
+      >();
+
+      for (const batch of input.verifiedBatches) {
+        if (batch && typeof batch.id === 'string') {
+          const normalizedBatchId = EntityId.of(batch.id, 'batch.id').value;
+          verifiedById.set(normalizedBatchId, batch);
+        }
+      }
+
+      for (const link of normalizedLinks) {
+        const verified = verifiedById.get(link.batch_id);
+        if (!verified) {
+          throw new TradingResourceNotFoundError(
+            `Batch ${link.batch_id} was not found or does not belong to workshop ${workshopId}.`,
+            {
+              invariant:
+                TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+              entity: 'Batch',
+              id: link.batch_id,
+            },
+          );
+        }
+
+        const returnedWorkshopId =
+          verified.workshopId ?? verified.workshop_id ?? workshopId;
+        if (returnedWorkshopId !== workshopId) {
+          throw new TradingResourceNotFoundError(
+            `Batch ${link.batch_id} does not belong to workshop ${workshopId}.`,
+            {
+              invariant:
+                TRADING_INVARIANTS.INV_04_ALLOCATION_AND_BATCH_TRACEABILITY,
+              entity: 'Batch',
+              id: link.batch_id,
+            },
+          );
+        }
+
+        if (verified.status === 'published') {
+          publishedBatchIds.add(link.batch_id);
+        }
+
+        candidateInputs.push({
+          batch_id: link.batch_id,
+          batch_workshop_id: returnedWorkshopId,
+          linked_quantity: link.linked_quantity,
+        });
+      }
+    }
+
+    const now = input.now ?? new Date();
+    const { allocation: updatedAllocation, log } =
+      lockedAllocation.replaceBatchLinks({
+        request: lockedRequest,
+        actorId,
+        actorWorkshopId: workshopId,
+        expectedVersion,
+        batchLinks: candidateInputs,
+        now,
+      });
+
+    const savedAllocation = await this.allocationRepo.update(
+      {
+        allocation: updatedAllocation,
+        expectedVersion,
+        logs: [log],
+        syncBatchLinks: true,
+      },
+      tx,
+    );
+
+    const traceabilityWarning =
+      updatedAllocation.deriveTraceabilityWarning(publishedBatchIds);
+
+    const hydratedDetail =
+      typeof this.allocationRepo.findDetailById === 'function'
+        ? await this.allocationRepo.findDetailById(savedAllocation.id, tx)
+        : null;
+
+    let allocationDto: AllocationDto;
+    if (hydratedDetail) {
+      allocationDto = Object.freeze({
+        ...hydratedDetail.allocation,
+        version: savedAllocation.version,
+        status: savedAllocation.status,
+        traceability_warning: traceabilityWarning,
+      });
+    } else {
+      let workshopRef: WorkshopRefDto = Object.freeze({
+        id: savedAllocation.workshop_id,
+        name: '',
+      });
+      if (this.workshopContract) {
+        const summary = await this.workshopContract.getWorkshopSummary(
+          savedAllocation.workshop_id,
+        );
+        if (summary) {
+          workshopRef = Object.freeze({
+            id: summary.id,
+            name: summary.name,
+          });
+        }
+      }
+
+      allocationDto = Object.freeze({
+        id: savedAllocation.id,
+        request_id: savedAllocation.request_id,
+        workshop: workshopRef,
+        quote_id: savedAllocation.quote_id,
+        quantity: savedAllocation.quantity,
+        unit_price: savedAllocation.unit_price,
+        committed_delivery_at:
+          savedAllocation.committed_delivery_at.toISOString(),
+        status: savedAllocation.status,
+        version: savedAllocation.version,
+        started_at: savedAllocation.started_at
+          ? savedAllocation.started_at.toISOString()
+          : null,
+        started_by: savedAllocation.started_by
+          ? Object.freeze({
+              id: savedAllocation.started_by,
+              display_name: null,
+            })
+          : null,
+        handed_over_at: savedAllocation.handed_over_at
+          ? savedAllocation.handed_over_at.toISOString()
+          : null,
+        handed_over_by: savedAllocation.handed_over_by
+          ? Object.freeze({
+              id: savedAllocation.handed_over_by,
+              display_name: null,
+            })
+          : null,
+        delivery_note: savedAllocation.delivery_note,
+        admin_handed_over: savedAllocation.admin_handed_over,
+        admin_handover_reason: savedAllocation.admin_handover_reason,
+        admin_delivery_evidence: savedAllocation.admin_delivery_evidence,
+        admin_handover_actual_at: savedAllocation.admin_handover_actual_at
+          ? savedAllocation.admin_handover_actual_at.toISOString()
+          : null,
+        traceability_warning: traceabilityWarning,
+      });
+    }
+
+    const currentState: TradingCurrentStateDto = Object.freeze({
+      request: Object.freeze({
+        id: lockedRequest.id,
+        status: lockedRequest.status,
+        version: lockedRequest.version,
+        cancelled_at: lockedRequest.cancelled_at
+          ? lockedRequest.cancelled_at.toISOString()
+          : null,
+      }),
+      allocation: Object.freeze({
+        id: savedAllocation.id,
+        status: savedAllocation.status,
+        version: savedAllocation.version,
+      }),
+    });
+
+    return Object.freeze({
+      allocation: allocationDto,
+      currentState,
+    });
+  }
+
+  async executeIdempotent<TResult>(
+    input: ExecuteIdempotentContractInput<TResult>,
+  ): Promise<ExecuteIdempotentContractResult<TResult>> {
+    if (!this.idempotencyService) {
+      throw new Error(
+        'TradingIdempotencyService is required to execute idempotent trading contract operations.',
+      );
+    }
+    const exec = await this.idempotencyService.executeHttpMutation(input);
+    return {
+      data: exec.data,
+      operation: exec.operation,
+      replayed: exec.replayed,
+      currentState: exec.currentState,
+    };
+  }
+
+  private normalizeBatchLinkItems(
+    links: readonly LinkBatchItemContractInput[],
+  ): NormalizedBatchLinkItem[] {
+    if (!Array.isArray(links)) {
+      throw new InvalidTradingInputError('links must be an array.', {
+        field: 'links',
+      });
+    }
+
+    if (links.length > MAX_BATCH_LINKS_PER_REQUEST) {
+      throw new InvalidTradingInputError(
+        `links cannot contain more than ${MAX_BATCH_LINKS_PER_REQUEST} items.`,
+        { field: 'links' },
+      );
+    }
+
+    const normalizedLinks: NormalizedBatchLinkItem[] = [];
+    for (let i = 0; i < links.length; i++) {
+      const item = links[i];
+      if (!item || typeof item !== 'object') {
+        throw new InvalidTradingInputError(
+          `links[${i}] must be a valid batch link object.`,
+          { field: 'links' },
+        );
+      }
+
+      const rawBatchId = item.batch_id ?? item.batchId;
+      if (
+        rawBatchId === undefined ||
+        rawBatchId === null ||
+        rawBatchId === ''
+      ) {
+        throw new InvalidTradingInputError(`links[${i}].batch_id is required.`, {
+          field: 'batch_id',
+        });
+      }
+      const batchId = EntityId.of(rawBatchId, 'batch_id').value;
+
+      const rawLinkedQty = item.linked_quantity ?? item.linkedQuantity;
+      if (rawLinkedQty === undefined || rawLinkedQty === null) {
+        throw new InvalidTradingInputError(
+          `links[${i}].linked_quantity is required.`,
+          { field: 'linked_quantity' },
+        );
+      }
+      const linkedQuantity = Quantity.of(
+        rawLinkedQty,
+        'linked_quantity',
+      ).value;
+
+      normalizedLinks.push(
+        Object.freeze({
+          batch_id: batchId,
+          linked_quantity: linkedQuantity,
+        }),
+      );
+    }
+    return normalizedLinks;
   }
 
   private requireWorkshopContract(): IWorkshopContract {

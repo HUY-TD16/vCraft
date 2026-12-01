@@ -1,6 +1,21 @@
 @import "tailwindcss";
 
 @theme {
+  --color-terracotta: #8c4623;
+  --color-terracotta-hover: #73381b;
+  --color-terracotta-accent: #c45122;
+  --color-cobalt: #1b4965;
+  --color-celadon: #3a7d6b;
+  --color-porcelain: #fbf8f4;
+  --color-surface: #ffffff;
+  --color-charcoal: #2b2623;
+  --color-muted: #7a726d;
+  --color-ochre: #c47d17;
+  --color-kiln-red: #b3261e;
+  --color-navy-marble: #0b223c;
+  --color-kiln-dark: #120e0c;
+  --color-gold-warm: #f3c16c;
+
   --color-brand-50: #fdf8f6;
   --color-brand-100: #f2e8e5;
   --color-brand-200: #eaddd7;
@@ -11,17 +26,30 @@
   --color-brand-700: #977669;
   --color-brand-800: #846358;
   --color-brand-900: #43302b;
+
+  --font-sans: 'Be Vietnam Pro', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: 'Playfair Display', Georgia, serif;
+  --font-display: 'Anton', Impact, 'Arial Narrow', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-brand: 'Pacifico', cursive;
+  --font-hand: 'Dancing Script', 'Playpen Sans', 'Be Vietnam Pro', sans-serif;
 }
 
-:root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
-}
+@layer base {
+  :root {
+    color-scheme: light;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    font-weight: 400;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  background-color: #fbf9f7;
-  color: #1f2937;
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-porcelain);
+    color: var(--color-charcoal);
+  }
 }
