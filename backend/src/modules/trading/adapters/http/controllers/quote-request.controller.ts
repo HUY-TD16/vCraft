@@ -1,15 +1,10 @@
+import { Controller, Get, Header, Inject, Param, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
 import {
-  Controller,
-  Get,
-  Header,
-  Inject,
-  InternalServerErrorException,
-  Optional,
-  Param,
-  Query,
-} from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { Roles, SessionLevels } from '../../../../../common/security/decorators/access-policy';
+  Roles,
+  SessionLevels,
+} from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor } from '../../../../../common/security/guards/authenticated-request';
 import { HttpResult } from '../../../../../common/http/interceptors/response-envelope.interceptor';
@@ -18,34 +13,29 @@ import {
   ApiProblemResponses,
   ApiZodParameters,
 } from '../../../../../common/http/swagger/api-contract.decorators';
-import { z } from 'zod';
-import { GetQuoteRequestByIdUseCase } from '../../../application/use-cases/requests/get-quote-request-by-id.use-case';
-import { ListQuoteRequestRecipientsUseCase } from '../../../application/use-cases/requests/list-quote-request-recipients.use-case';
-import { GetContactHistoryUseCase } from '../../../application/use-cases/requests/get-contact-history.use-case';
-import { GetStatusHistoryUseCase } from '../../../application/use-cases/requests/get-status-history.use-case';
-import { GetRecipientResponseHistoryUseCase } from '../../../application/use-cases/quotations/get-recipient-response-history.use-case';
-import { ListQuoteRequestQuotesUseCase } from '../../../application/use-cases/quotations/list-quote-request-quotes.use-case';
-import { ListQuoteRequestAllocationsUseCase } from '../../../application/use-cases/fulfillment/list-quote-request-allocations.use-case';
-import { buyerRequestDtoResponseSchema } from '../dtos/create-draft-quote-request.dto';
-import { invitedRequestDtoResponseSchema } from '../dtos/list-artisan-quote-requests.dto';
-import { recipientDtoResponseSchema } from '../dtos/decline-quote-request.dto';
-import { ListQuoteRequestRecipientsQueryDto } from '../dtos/list-quote-request-recipients.dto';
-import { ListQuoteRequestQuotesQueryDto } from '../dtos/list-quote-request-quotes.dto';
-import { ListQuoteRequestAllocationsQueryDto } from '../dtos/list-quote-request-allocations.dto';
 import {
+  FulfillmentService,
+  QuotationService,
+  QuoteRequestService,
+} from '../../../application/services';
+import {
+  allocationDtoResponseSchema,
+  buyerRequestDtoResponseSchema,
   contactEventDtoResponseSchema,
+  EntityIdParamDto,
   GetQuoteRequestContactHistoryQueryDto,
-} from '../dtos/get-quote-request-contact-history.dto';
-import {
   GetQuoteRequestHistoryQueryDto,
-  requestEventDtoResponseSchema,
-} from '../dtos/get-quote-request-history.dto';
-import {
   GetRecipientResponseHistoryQueryDto,
+  invitedRequestDtoResponseSchema,
+  ListQuoteRequestAllocationsQueryDto,
+  ListQuoteRequestQuotesQueryDto,
+  ListQuoteRequestRecipientsQueryDto,
+  quoteDtoResponseSchema,
+  recipientDtoResponseSchema,
   recipientEventDtoResponseSchema,
-} from '../dtos/get-recipient-response-history.dto';
-import { quoteDtoResponseSchema } from '../dtos/submit-quote.dto';
-import { allocationDtoResponseSchema } from '../dtos/accept-quote.dto';
+  RecipientParamDto,
+  requestEventDtoResponseSchema,
+} from '../dtos';
 import type {
   AdminRequestDto,
   AllocationDto,
@@ -63,32 +53,18 @@ import type {
 @Roles('buyer', 'artisan', 'admin')
 export class QuoteRequestController {
   constructor(
-    private readonly getQuoteRequestByIdUseCase: GetQuoteRequestByIdUseCase,
-    @Optional()
-    private readonly listQuoteRequestRecipientsUseCase?: ListQuoteRequestRecipientsUseCase,
-    @Optional()
-    private readonly getContactHistoryUseCase?: GetContactHistoryUseCase,
-    @Optional()
-    private readonly getStatusHistoryUseCase?: GetStatusHistoryUseCase,
-    @Optional()
-    @Inject(ListQuoteRequestQuotesUseCase)
-    private readonly listQuoteRequestQuotesUseCase?: ListQuoteRequestQuotesUseCase,
-    @Optional()
-    @Inject(GetRecipientResponseHistoryUseCase)
-    private readonly getRecipientResponseHistoryUseCase?: GetRecipientResponseHistoryUseCase,
-    @Optional()
-    @Inject(ListQuoteRequestAllocationsUseCase)
-    private readonly listQuoteRequestAllocationsUseCase?: ListQuoteRequestAllocationsUseCase,
+    @Inject(QuoteRequestService)
+    private readonly quoteRequestService: QuoteRequestService,
+    @Inject(QuotationService)
+    private readonly quotationService: QuotationService,
+    @Inject(FulfillmentService)
+    private readonly fulfillmentService: FulfillmentService,
   ) {}
 
   @Get(':id')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Lấy chi tiết yêu cầu báo giá theo vai trò' })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiDataResponse(
     z.union([buyerRequestDtoResponseSchema, invitedRequestDtoResponseSchema]),
   )
@@ -104,9 +80,9 @@ export class QuoteRequestController {
   )
   async getQuoteRequestById(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
   ): Promise<BuyerRequestDto | AdminRequestDto | InvitedRequestDto> {
-    return this.getQuoteRequestByIdUseCase.execute({ actor, id });
+    return this.quoteRequestService.getById({ actor, id: params.id });
   }
 
   @Get(':id/recipients')
@@ -116,11 +92,7 @@ export class QuoteRequestController {
   @ApiOperation({
     summary: 'Lấy danh sách hộ nhận yêu cầu báo giá và trạng thái phản hồi',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(ListQuoteRequestRecipientsQueryDto)
   @ApiDataResponse(recipientDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -135,19 +107,15 @@ export class QuoteRequestController {
   )
   async getRecipients(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: ListQuoteRequestRecipientsQueryDto,
   ): Promise<HttpResult<readonly RecipientDto[]>> {
-    if (!this.listQuoteRequestRecipientsUseCase) {
-      throw new InternalServerErrorException(
-        'ListQuoteRequestRecipientsUseCase is not configured.',
-      );
-    }
-    return this.listQuoteRequestRecipientsUseCase.execute({
+    const page = await this.quoteRequestService.listRecipients({
       actor,
-      requestId: id,
+      requestId: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/contact-history')
@@ -157,11 +125,7 @@ export class QuoteRequestController {
   @ApiOperation({
     summary: 'Lấy lịch sử sửa thông tin liên hệ nhận hàng của yêu cầu báo giá',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(GetQuoteRequestContactHistoryQueryDto)
   @ApiDataResponse(contactEventDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -176,19 +140,15 @@ export class QuoteRequestController {
   )
   async getContactHistory(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: GetQuoteRequestContactHistoryQueryDto,
   ): Promise<HttpResult<readonly ContactEventDto[]>> {
-    if (!this.getContactHistoryUseCase) {
-      throw new InternalServerErrorException(
-        'GetContactHistoryUseCase is not configured.',
-      );
-    }
-    return this.getContactHistoryUseCase.execute({
+    const page = await this.quoteRequestService.getContactHistory({
       actor,
-      requestId: id,
+      requestId: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/history')
@@ -198,11 +158,7 @@ export class QuoteRequestController {
   @ApiOperation({
     summary: 'Lấy lịch sử chuyển trạng thái yêu cầu báo giá',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(GetQuoteRequestHistoryQueryDto)
   @ApiDataResponse(requestEventDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -217,19 +173,15 @@ export class QuoteRequestController {
   )
   async getHistory(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: GetQuoteRequestHistoryQueryDto,
   ): Promise<HttpResult<readonly RequestEventDto[]>> {
-    if (!this.getStatusHistoryUseCase) {
-      throw new InternalServerErrorException(
-        'GetStatusHistoryUseCase is not configured.',
-      );
-    }
-    return this.getStatusHistoryUseCase.execute({
+    const page = await this.quoteRequestService.getStatusHistory({
       actor,
-      requestId: id,
+      requestId: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/quotes')
@@ -239,11 +191,7 @@ export class QuoteRequestController {
   @ApiOperation({
     summary: 'Lấy danh sách báo giá của yêu cầu báo giá theo vai trò',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(ListQuoteRequestQuotesQueryDto)
   @ApiDataResponse(quoteDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -258,19 +206,15 @@ export class QuoteRequestController {
   )
   async getQuotes(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: ListQuoteRequestQuotesQueryDto,
   ): Promise<HttpResult<readonly QuoteDto[]>> {
-    if (!this.listQuoteRequestQuotesUseCase) {
-      throw new InternalServerErrorException(
-        'ListQuoteRequestQuotesUseCase is not configured.',
-      );
-    }
-    return this.listQuoteRequestQuotesUseCase.execute({
+    const page = await this.quotationService.listQuotes({
       actor,
-      requestId: id,
+      requestId: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/allocations')
@@ -281,11 +225,7 @@ export class QuoteRequestController {
     summary:
       'Lấy danh sách các phần việc sản xuất đã chốt của yêu cầu báo giá theo vai trò',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(ListQuoteRequestAllocationsQueryDto)
   @ApiDataResponse(allocationDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -300,19 +240,15 @@ export class QuoteRequestController {
   )
   async getAllocations(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: ListQuoteRequestAllocationsQueryDto,
   ): Promise<HttpResult<readonly AllocationDto[]>> {
-    if (!this.listQuoteRequestAllocationsUseCase) {
-      throw new InternalServerErrorException(
-        'ListQuoteRequestAllocationsUseCase is not configured.',
-      );
-    }
-    return this.listQuoteRequestAllocationsUseCase.execute({
+    const page = await this.fulfillmentService.listRequestAllocations({
       actor,
-      requestId: id,
+      requestId: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/recipients/:recipientId/history')
@@ -323,16 +259,7 @@ export class QuoteRequestController {
     summary:
       'Lấy lịch sử phản hồi và báo giá của một hộ nhận theo yêu cầu báo giá',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
-  @ApiParam({
-    name: 'recipientId',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(RecipientParamDto, 'path')
   @ApiZodParameters(GetRecipientResponseHistoryQueryDto)
   @ApiDataResponse(recipientEventDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -347,69 +274,15 @@ export class QuoteRequestController {
   )
   async getRecipientHistory(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
-    @Param('recipientId') recipientId: string,
+    @Param() params: RecipientParamDto,
     @Query() query: GetRecipientResponseHistoryQueryDto,
   ): Promise<HttpResult<readonly RecipientEventDto[]>> {
-    if (!this.getRecipientResponseHistoryUseCase) {
-      throw new InternalServerErrorException(
-        'GetRecipientResponseHistoryUseCase is not configured.',
-      );
-    }
-    return this.getRecipientResponseHistoryUseCase.execute({
+    const page = await this.quotationService.getRecipientResponseHistory({
       actor,
-      requestId: id,
-      recipientId,
+      requestId: params.id,
+      recipientId: params.recipientId,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 }
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String],
-  QuoteRequestController.prototype,
-  'getQuoteRequestById',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, ListQuoteRequestRecipientsQueryDto],
-  QuoteRequestController.prototype,
-  'getRecipients',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, GetQuoteRequestContactHistoryQueryDto],
-  QuoteRequestController.prototype,
-  'getContactHistory',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, GetQuoteRequestHistoryQueryDto],
-  QuoteRequestController.prototype,
-  'getHistory',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, ListQuoteRequestQuotesQueryDto],
-  QuoteRequestController.prototype,
-  'getQuotes',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, ListQuoteRequestAllocationsQueryDto],
-  QuoteRequestController.prototype,
-  'getAllocations',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, String, GetRecipientResponseHistoryQueryDto],
-  QuoteRequestController.prototype,
-  'getRecipientHistory',
-);

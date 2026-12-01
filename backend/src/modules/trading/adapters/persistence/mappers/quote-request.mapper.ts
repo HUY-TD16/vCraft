@@ -2,24 +2,7 @@ import type {
   Prisma,
   QuoteRequest as PrismaQuoteRequest,
 } from '../../../../../generated/prisma/client';
-import type { Id, Instant } from '../../../../../common/application/types/contract-types';
-import type {
-  AdminRequestDto,
-  BuyerRequestDto,
-  BuyerRequestSummaryDto,
-  CategoryRefDto,
-  DeliveryConfirmationDto,
-  InvitedRequestDto,
-  RequestBaseDto,
-} from '../../../application/dtos/trading-persistence.dtos';
 import {
-  type BuyerRequestDtoMapperContext,
-  type InvitedRequestDtoMapperContext,
-  QuoteRequestMapper as QuoteRequestApplicationMapper,
-} from '../../../application/mappers/quote-request.mapper';
-import type { QuoteRequestDetailRecord } from '../../../application/ports/repositories/trading-repositories.port';
-import {
-  type CoordinationState,
   DELIVERY_MODES,
   QuoteRequest,
   REQUEST_STATUSES,
@@ -28,49 +11,12 @@ import {
 import {
   assertEnumValue,
   bigintToId,
-  dateToInstant,
   idToBigInt,
   nullableBigintToId,
-  nullableDateToInstant,
   nullableEnumValue,
   nullableIdToBigInt,
   optionalIdToBigInt,
 } from './shared-persistence.mapper';
-
-export type {
-  BuyerRequestDtoMapperContext,
-  InvitedRequestDtoMapperContext,
-};
-
-export interface QuoteSummaryEvaluationItem {
-  readonly status: string;
-  readonly bid_accept_deadline: Date;
-  readonly committed_delivery_at: Date;
-  readonly workshop?: {
-    readonly status: string;
-  } | null;
-}
-
-export interface BuyerRequestSummaryDtoMapperContext {
-  readonly category: CategoryRefDto | null;
-  readonly now: Date;
-  readonly coordinationState?: CoordinationState | null;
-  readonly noValidQuotes?: boolean;
-  readonly nearestAcceptDeadline?: Date | Instant | null;
-  readonly quotes?: readonly QuoteSummaryEvaluationItem[] | null;
-}
-
-function normalizeNearestDeadline(
-  value: Date | Instant | null | undefined,
-): Instant | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (value instanceof Date) {
-    return dateToInstant(value, 'nearest_accept_deadline');
-  }
-  return value;
-}
 
 export class QuoteRequestMapper {
   static toDomain(row: PrismaQuoteRequest): QuoteRequest {
@@ -182,123 +128,5 @@ export class QuoteRequestMapper {
       cancel_reason: entity.cancel_reason,
       updated_at: entity.updated_at,
     };
-  }
-
-  static toBaseDto(
-    entity: QuoteRequest,
-    context: { readonly category: CategoryRefDto | null; readonly now: Date },
-  ): RequestBaseDto {
-    return QuoteRequestApplicationMapper.toBaseDto(entity, context);
-  }
-
-  static toBuyerRequestDto(
-    entity: QuoteRequest,
-    context: BuyerRequestDtoMapperContext,
-  ): BuyerRequestDto {
-    return QuoteRequestApplicationMapper.toBuyerRequestDto(entity, context);
-  }
-
-  static toAdminRequestDto(
-    entity: QuoteRequest,
-    context: BuyerRequestDtoMapperContext,
-  ): AdminRequestDto {
-    return QuoteRequestApplicationMapper.toAdminRequestDto(entity, context);
-  }
-
-  static fromDetailOrEntityToBuyerOrAdminDto(input: {
-    readonly detail?: QuoteRequestDetailRecord | null;
-    readonly fallbackEntity?: QuoteRequest;
-    readonly now: Date;
-    readonly fallbackActorId?: Id;
-    readonly fallbackDeliveryConfirmation?: DeliveryConfirmationDto | null;
-  }): BuyerRequestDto {
-    return QuoteRequestApplicationMapper.fromDetailOrEntityToBuyerOrAdminDto(
-      input,
-    );
-  }
-
-  static toSummaryDto(
-    entity: QuoteRequest,
-    context: BuyerRequestSummaryDtoMapperContext,
-  ): BuyerRequestSummaryDto {
-    let noValidQuotes = context.noValidQuotes ?? false;
-    let nearestAcceptDeadline = context.nearestAcceptDeadline;
-
-    if (context.quotes !== undefined && context.quotes !== null) {
-      const eligibleQuotes = context.quotes.filter((q) => {
-        if (entity.isCancelled() || entity.isAcceptedOrBeyond()) {
-          return false;
-        }
-        if (q.status !== 'active') {
-          return false;
-        }
-        const isWorkshopActive = q.workshop?.status === 'active';
-        if (!isWorkshopActive) {
-          return false;
-        }
-        if (context.now.getTime() >= q.bid_accept_deadline.getTime()) {
-          return false;
-        }
-        if (
-          entity.delivery_deadline !== null &&
-          q.committed_delivery_at.getTime() > entity.delivery_deadline.getTime()
-        ) {
-          return false;
-        }
-        return true;
-      });
-
-      const validQuoteCount = eligibleQuotes.length;
-      noValidQuotes = entity.deriveNoValidQuotes(validQuoteCount);
-
-      if (
-        eligibleQuotes.length > 0 &&
-        !entity.isCancelled() &&
-        !entity.isAcceptedOrBeyond()
-      ) {
-        const minTime = Math.min(
-          ...eligibleQuotes.map((q) => q.bid_accept_deadline.getTime()),
-        );
-        nearestAcceptDeadline = new Date(minTime);
-      } else {
-        nearestAcceptDeadline = null;
-      }
-    }
-
-    return Object.freeze({
-      id: entity.id,
-      status: entity.status,
-      version: entity.version,
-      category: context.category,
-      quantity: entity.quantity,
-      unit: entity.unit,
-      bidding_deadline: nullableDateToInstant(
-        entity.bidding_deadline,
-        'bidding_deadline',
-      ),
-      delivery_deadline: nullableDateToInstant(
-        entity.delivery_deadline,
-        'delivery_deadline',
-      ),
-      is_bidding_open: entity.isBiddingOpenAt(context.now),
-      cancelled_at: nullableDateToInstant(entity.cancelled_at, 'cancelled_at'),
-      split_requested_at: null,
-      coordination_state: context.coordinationState ?? null,
-      no_valid_quotes: noValidQuotes,
-      nearest_accept_deadline: normalizeNearestDeadline(nearestAcceptDeadline),
-      created_at: dateToInstant(entity.created_at, 'created_at'),
-    });
-  }
-
-  /**
-   * Maps QuoteRequest to Artisan `InvitedRequestDto` (`BR-04`, `SEC-04`, `api-dtos.md` §2.2).
-   * Strictly omits `recipient_name`, `recipient_phone`, `delivery_address`, and `own_allocation_id`
-   * unless `context.ownAllocationId` is present.
-   */
-  static toInvitedRequestDto(
-    entity: QuoteRequest,
-    context: InvitedRequestDtoMapperContext,
-  ): InvitedRequestDto {
-    return QuoteRequestApplicationMapper.toInvitedRequestDto(entity, context);
   }
 }

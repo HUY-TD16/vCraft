@@ -3,7 +3,9 @@ import type {
   TransactionRunner,
 } from '../../../../common/application/ports/transaction-runner';
 import type {
+  AuthenticatedActor,
   Id,
+  TrustedActor,
 } from '../../../../common/application/types/contract-types';
 import type { OperationMetadata } from '../../../../common/application/types/operation-metadata';
 import type {
@@ -11,19 +13,38 @@ import type {
   IdempotencyScopeKey,
   TradingCurrentStateDto,
 } from '../dtos/trading-persistence.dtos';
-import type { IIdempotencyRecordRepository } from '../ports/repositories/trading-repositories.port';
+import type {
+  IAllocationRepository,
+  IIdempotencyRecordRepository,
+  IQuoteRepository,
+  IQuoteRequestRepository,
+  IRequestRecipientRepository,
+} from '../ports/repositories/trading-repositories.port';
 import {
+  AllocationNotFoundError,
   EntityId,
-  IdempotencyConflictError,
   InvalidTradingInputError,
-  TradingDomainError,
+  QuoteRequestNotFoundError,
+  TRADING_INVARIANTS,
   TradingIdempotencyPolicy,
   TradingPermissionDeniedError,
+  isConcurrentRaceDomainError,
+  isIdempotencyUniqueRaceError,
 } from '../../domain';
-import { computeCanonicalFingerprint } from '../../domain/utilities';
+import {
+  computeCanonicalFingerprint,
+  normalizeUuidV4,
+} from '../../domain/utilities';
 
 const DEFAULT_TTL_HOURS = 24;
 const MAX_KEY_LENGTH = 128;
+
+export interface TradingAuthorizedStateRepositories {
+  readonly quoteRequestRepo: IQuoteRequestRepository;
+  readonly allocationRepo: IAllocationRepository;
+  readonly quoteRepo: IQuoteRepository;
+  readonly recipientRepo: IRequestRecipientRepository;
+}
 
 export interface ExecuteWithIdempotencyInput<
   TResult,
@@ -92,34 +113,253 @@ export interface ExecuteWithIdempotencyResult<
   readonly recordId: Id;
 }
 
+export interface ExecuteHttpMutationInput<TResult> {
+  readonly actor: AuthenticatedActor | TrustedActor;
+  readonly idempotencyKey: string;
+  readonly action: string;
+  readonly objectType: 'QuoteRequest' | 'Allocation';
+  readonly objectId: Id;
+  readonly payload: unknown;
+  readonly quoteId?: Id;
+  readonly ttlHours?: number;
+  readonly now?: Date;
+  readonly execute: (
+    tx: TransactionContext,
+  ) => Promise<{ result: TResult; currentState: TradingCurrentStateDto }>;
+}
+
 /**
- * Application service managing Idempotency lifecycle (BR-27, SEC-06, INV-05):
+ * Deep application module managing Idempotency lifecycle (BR-27, SEC-06, INV-05):
  * - Scoped idempotency verification (account_id, action, object_type, object_id, idempotency_key)
  * - Canonical SHA-256 fingerprint matching
  * - Atomic transactional execution with business mutations
- * - Safe replay with fresh current_state
- * - Concurrency race condition handling (P2002 fallback)
- * - 24-hour TTL expiration and cleanup
+ * - Single-transaction safe replay with ownership-filtered fresh current_state
+ * - Concurrency race condition handling (IdempotencyUniqueRaceError / FOR UPDATE lock races)
  */
 export class TradingIdempotencyService {
   constructor(
     private readonly idempotencyRepo: IIdempotencyRecordRepository,
     private readonly txRunner: TransactionRunner,
-    private readonly fingerprintCalculator: (payload: unknown) => string = computeCanonicalFingerprint,
+    private readonly fingerprintCalculator: (
+      payload: unknown,
+    ) => string = computeCanonicalFingerprint,
+    private readonly stateRepos?: TradingAuthorizedStateRepositories,
   ) {}
 
   /**
-   * Executes a business mutation with idempotency guarantees (BR-27, SEC-06, INV-05):
-   * 1. Validates scope parameters and calculates incoming canonical SHA-256 fingerprint.
-   * 2. Checks if an IdempotencyRecord already exists for the given scope (account_id, action, object_type, object_id, idempotency_key).
-   * 3. If exists:
-   *    - Asserts fingerprint match via TradingIdempotencyPolicy. Mismatch throws HTTP 409 IdempotencyConflictError.
-   *    - Fetches fresh currentState via input.getCurrentState(tx).
-   *    - Returns cached snapshot with replayed: true. Business execution callback is NOT invoked.
-   * 4. If not exists:
-   *    - Executes input.execute(tx) and saves IdempotencyRecord in the SAME transaction context.
-   *    - Catches concurrent P2002 race conditions and safely falls back to replay verification.
-   *    - Returns newly produced result with replayed: false and current state.
+   * Executes an HTTP trading mutation with strict idempotency and anti-IDOR replay resolution.
+   */
+  async executeHttpMutation<TResult>(
+    input: ExecuteHttpMutationInput<TResult>,
+  ): Promise<ExecuteWithIdempotencyResult<TResult, TradingCurrentStateDto>> {
+    const normalizedKey = normalizeUuidV4(input.idempotencyKey);
+    const objectId = EntityId.of(input.objectId, 'id').value;
+
+    return this.executeWithIdempotency<TResult, TradingCurrentStateDto>({
+      accountId: input.actor.accountId,
+      action: input.action,
+      objectType: input.objectType,
+      objectId,
+      idempotencyKey: normalizedKey,
+      payload: input.payload ?? {},
+      ttlHours: input.ttlHours,
+      now: input.now,
+      execute: input.execute,
+      getCurrentState: (tx) =>
+        this.resolveAuthorizedCurrentState(
+          input.actor,
+          {
+            objectType: input.objectType,
+            objectId,
+            action: input.action,
+            quoteId: input.quoteId,
+          },
+          tx,
+        ),
+    });
+  }
+
+  /**
+   * Resolves fresh `current_state` inside `tx` with strict ownership / anti-IDOR checks (SEC-06).
+   */
+  async resolveAuthorizedCurrentState(
+    actor: AuthenticatedActor | TrustedActor,
+    target: {
+      readonly objectType: 'QuoteRequest' | 'Allocation';
+      readonly objectId: Id;
+      readonly action?: string;
+      readonly quoteId?: Id;
+    },
+    tx: TransactionContext,
+  ): Promise<TradingCurrentStateDto> {
+    if (!this.stateRepos) {
+      throw new Error(
+        'TradingAuthorizedStateRepositories is required to resolve authorized current_state.',
+      );
+    }
+
+    const objectId = EntityId.of(target.objectId, 'object_id').value;
+
+    if (target.objectType === 'QuoteRequest') {
+      const request = await this.stateRepos.quoteRequestRepo.findById(
+        objectId,
+        tx,
+      );
+      if (!request) {
+        if (target.action === 'delete_draft') {
+          return {
+            request: {
+              id: objectId,
+              status: 'draft_request',
+              version: 0,
+              cancelled_at: null,
+            },
+          };
+        }
+        throw new QuoteRequestNotFoundError('QuoteRequest was not found.');
+      }
+
+      if (actor.role === 'buyer') {
+        if (request.buyer_id !== actor.accountId) {
+          throw new QuoteRequestNotFoundError('QuoteRequest was not found.');
+        }
+      } else if (actor.role === 'artisan') {
+        if (!actor.workshopId) {
+          throw new TradingPermissionDeniedError(
+            'Artisan actor is not associated with any workshop.',
+          );
+        }
+        const recipient =
+          await this.stateRepos.recipientRepo.findByRequestAndWorkshop(
+            request.id,
+            actor.workshopId,
+            tx,
+          );
+        if (!recipient) {
+          throw new QuoteRequestNotFoundError('QuoteRequest was not found.');
+        }
+
+        const isQuoteAction =
+          target.action === 'submit_quote' ||
+          target.action === 'withdraw_quote';
+
+        const quote = isQuoteAction
+          ? await this.stateRepos.quoteRepo.findByRequestAndWorkshop(
+              request.id,
+              actor.workshopId,
+              tx,
+            )
+          : undefined;
+
+        return {
+          request: {
+            id: request.id,
+            status: request.status,
+            version: request.version,
+            cancelled_at: request.cancelled_at
+              ? request.cancelled_at.toISOString()
+              : null,
+          },
+          recipient: {
+            id: recipient.id,
+            status: recipient.response_status,
+            version: recipient.version,
+          },
+          ...(isQuoteAction
+            ? {
+                quote: quote
+                  ? {
+                      id: quote.id,
+                      status: quote.status,
+                      version: quote.version,
+                    }
+                  : null,
+              }
+            : {}),
+        };
+      } else if (actor.role !== 'admin') {
+        throw new TradingPermissionDeniedError('Unauthorized trading role.');
+      }
+
+      const baseState: TradingCurrentStateDto = {
+        request: {
+          id: request.id,
+          status: request.status,
+          version: request.version,
+          cancelled_at: request.cancelled_at
+            ? request.cancelled_at.toISOString()
+            : null,
+        },
+      };
+
+      if (target.action === 'accept_quote' && target.quoteId) {
+        const quote = await this.stateRepos.quoteRepo.findById(
+          target.quoteId,
+          tx,
+        );
+        return {
+          ...baseState,
+          quote:
+            quote && quote.request_id === request.id
+              ? {
+                  id: quote.id,
+                  status: quote.status,
+                  version: quote.version,
+                }
+              : null,
+        };
+      }
+
+      return baseState;
+    }
+
+    // Allocation
+    const allocation = await this.stateRepos.allocationRepo.findById(
+      objectId,
+      tx,
+    );
+    if (!allocation) {
+      throw new AllocationNotFoundError('Allocation was not found.');
+    }
+
+    if (actor.role === 'artisan') {
+      if (!actor.workshopId || allocation.workshop_id !== actor.workshopId) {
+        throw new AllocationNotFoundError('Allocation was not found.');
+      }
+    }
+
+    const parentRequest = await this.stateRepos.quoteRequestRepo.findById(
+      allocation.request_id,
+      tx,
+    );
+
+    if (actor.role === 'buyer') {
+      if (!parentRequest || parentRequest.buyer_id !== actor.accountId) {
+        throw new AllocationNotFoundError('Allocation was not found.');
+      }
+    } else if (actor.role !== 'artisan' && actor.role !== 'admin') {
+      throw new TradingPermissionDeniedError('Unauthorized trading role.');
+    }
+
+    return {
+      request: {
+        id: parentRequest?.id ?? allocation.request_id,
+        status: parentRequest?.status ?? 'buyer_accepted',
+        version: parentRequest?.version ?? 1,
+        cancelled_at: parentRequest?.cancelled_at
+          ? parentRequest.cancelled_at.toISOString()
+          : null,
+      },
+      allocation: {
+        id: allocation.id,
+        status: allocation.status,
+        version: allocation.version,
+      },
+    };
+  }
+
+  /**
+   * Executes a business mutation with idempotency guarantees (BR-27, SEC-06, INV-05).
    */
   async executeWithIdempotency<
     TResult,
@@ -133,48 +373,45 @@ export class TradingIdempotencyService {
     // 2. Compute canonical incoming fingerprint
     const incomingFingerprint = this.fingerprintCalculator(input.payload);
 
-    // 3. Check if record already exists in database
-    const existing = await this.txRunner.run(async (tx) => {
-      return this.idempotencyRepo.findByScope<TResult>(
+    // 3. Atomic single-transaction replay check + authorized fresh currentState
+    const replayMatch = await this.txRunner.run(async (tx) => {
+      const existing = await this.idempotencyRepo.findByScope<TResult>(
         scope,
         tx,
         input.snapshotParser,
       );
-    });
+      if (existing === null) {
+        return null;
+      }
 
-    if (existing !== null) {
-      // 3a. Verify fingerprint match (throws IdempotencyConflictError if mismatch)
       TradingIdempotencyPolicy.assertFingerprintMatches(
         existing.request_fingerprint,
         incomingFingerprint,
       );
 
-      // 3b. Fetch fresh current state without executing business mutation
-      const currentState = await this.txRunner.run(async (tx) => {
-        return input.getCurrentState(tx);
-      });
+      const currentState = await input.getCurrentState(tx);
+      return { existing, currentState };
+    });
 
+    if (replayMatch !== null) {
       return this.buildResult({
-        result: existing.result_snapshot,
-        recordId: existing.id,
+        result: replayMatch.existing.result_snapshot,
+        recordId: replayMatch.existing.id,
         replayed: true,
-        committedAt: existing.created_at,
-        currentState,
+        committedAt: replayMatch.existing.created_at,
+        currentState: replayMatch.currentState,
       });
     }
 
     // 4. Record not found: execute business mutation in atomic transaction
     try {
       const executionResult = await this.txRunner.run(async (tx) => {
-        // Execute business mutation
         const { result, currentState } = await input.execute(tx);
 
-        // Calculate expiration timestamp (created_at + 24 hours)
         const now = input.now ?? new Date();
         const ttlHours = input.ttlHours ?? DEFAULT_TTL_HOURS;
         const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1000);
 
-        // Sanitize snapshot data to ensure valid non-null JSON object for PostgreSQL jsonb
         const snapshotData =
           result === null || result === undefined
             ? ({} as TResult)
@@ -213,8 +450,8 @@ export class TradingIdempotencyService {
         currentState: executionResult.currentState,
       });
     } catch (error: unknown) {
-      // 5. Handle concurrent race condition (Prisma P2002 unique constraint violation)
-      if (this.isP2002Error(error)) {
+      // 5. Handle concurrent unique race condition
+      if (isIdempotencyUniqueRaceError(error)) {
         const fallbackReplay = await this.txRunner.run(async (replayTx) => {
           const replayRecord =
             await this.idempotencyRepo.findAndVerifyReplay<TResult>(
@@ -244,7 +481,6 @@ export class TradingIdempotencyService {
           });
         }
 
-        // If findAndVerifyReplay returned null, verify if winning record has a mismatched fingerprint
         const existingRecord = await this.txRunner.run(async (replayTx) => {
           return this.idempotencyRepo.findByScope<TResult>(
             scope,
@@ -259,11 +495,8 @@ export class TradingIdempotencyService {
             incomingFingerprint,
           );
         }
-      } else if (this.isConcurrentRaceDomainError(error)) {
-        // 5b. Handle FOR UPDATE lock serialization race:
-        // Request 1 committed state mutation + IdempotencyRecord while Request 2 waited on lock,
-        // causing Request 2's business check (e.g. expected_*_version / state / bidding) to throw
-        // before idempotencyRepo.save() could run (BR-27, api-design.md §1.4).
+      } else if (isConcurrentRaceDomainError(error)) {
+        // 5b. Handle FOR UPDATE lock serialization race
         const concurrentReplay = await this.txRunner.run(async (replayTx) => {
           const existingRecord = await this.idempotencyRepo.findByScope<TResult>(
             scope,
@@ -298,21 +531,8 @@ export class TradingIdempotencyService {
         }
       }
 
-      // Re-throw any business or unrecoverable error (transaction already rolled back)
       throw error;
     }
-  }
-
-  /**
-   * Deletes all expired IdempotencyRecord rows where `expires_at < cutoff` (BR-27, member-3-trading-tasks §2.9).
-   * @param cutoff Expiration threshold (defaults to current system time `new Date()`)
-   * @returns Number of deleted records
-   */
-  async cleanupExpired(cutoff?: Date): Promise<number> {
-    const targetCutoff = cutoff ?? new Date();
-    return this.txRunner.run(async (tx) => {
-      return this.idempotencyRepo.deleteExpiredBefore(targetCutoff, tx);
-    });
   }
 
   // --- Private Helpers ---
@@ -359,13 +579,19 @@ export class TradingIdempotencyService {
     if (rawKey.length === 0) {
       throw new InvalidTradingInputError(
         'idempotency_key must be a non-empty string.',
-        { field: 'idempotency_key' },
+        {
+          field: 'idempotency_key',
+          invariant: TRADING_INVARIANTS.INV_05_CONCURRENCY_AND_IDEMPOTENCY,
+        },
       );
     }
     if (rawKey.length > MAX_KEY_LENGTH) {
       throw new InvalidTradingInputError(
         `idempotency_key cannot exceed ${MAX_KEY_LENGTH} characters.`,
-        { field: 'idempotency_key' },
+        {
+          field: 'idempotency_key',
+          invariant: TRADING_INVARIANTS.INV_05_CONCURRENCY_AND_IDEMPOTENCY,
+        },
       );
     }
 
@@ -401,32 +627,5 @@ export class TradingIdempotencyService {
       currentState: params.currentState,
       recordId: params.recordId,
     });
-  }
-
-  private isConcurrentRaceDomainError(error: unknown): boolean {
-    return (
-      error instanceof TradingDomainError &&
-      !(error instanceof IdempotencyConflictError) &&
-      !(error instanceof InvalidTradingInputError) &&
-      !(error instanceof TradingPermissionDeniedError)
-    );
-  }
-
-  private isP2002Error(error: unknown): boolean {
-    if (!error || typeof error !== 'object') {
-      return false;
-    }
-    const err = error as Record<string, unknown>;
-    if (err.code === 'P2002') {
-      return true;
-    }
-    if (
-      typeof err.message === 'string' &&
-      (err.message.includes('P2002') ||
-        err.message.toLowerCase().includes('unique constraint'))
-    ) {
-      return true;
-    }
-    return false;
   }
 }

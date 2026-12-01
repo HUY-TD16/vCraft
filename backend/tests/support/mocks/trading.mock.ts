@@ -16,6 +16,21 @@ export class MockTradingContract implements ITradingContract {
   readonly accept = unconfigured<ITradingContract['accept']>(
     'ITradingContract.accept',
   );
+  readonly prepareSendRequest = unconfigured<
+    NonNullable<ITradingContract['prepareSendRequest']>
+  >('ITradingContract.prepareSendRequest');
+  readonly commitSendRequest = unconfigured<
+    NonNullable<ITradingContract['commitSendRequest']>
+  >('ITradingContract.commitSendRequest');
+  readonly prepareLinkBatches = unconfigured<
+    NonNullable<ITradingContract['prepareLinkBatches']>
+  >('ITradingContract.prepareLinkBatches');
+  readonly commitLinkBatches = unconfigured<
+    NonNullable<ITradingContract['commitLinkBatches']>
+  >('ITradingContract.commitLinkBatches');
+  readonly executeIdempotent = unconfigured<
+    NonNullable<ITradingContract['executeIdempotent']>
+  >('ITradingContract.executeIdempotent');
 
   givenPreparedWorkshops(...workshopIds: Id[]): this {
     this.prepareAcceptance.mockResolvedValue({ workshopIds: [...workshopIds] });

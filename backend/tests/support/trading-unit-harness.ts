@@ -5,18 +5,14 @@ import type {
   BuyerRequestSummaryDto,
   InvitedRequestBaseDto,
 } from '../../src/modules/trading/application/dtos/trading-persistence.dtos';
+import type { ITradingReadQueries } from '../../src/modules/trading/application/ports/queries/trading-read.queries.port';
 import type {
   AllocationDetailRecord,
-  IAllocationBatchRepository,
-  IAllocationLogRepository,
   IAllocationRepository,
-  IContactEditHistoryRepository,
   IIdempotencyRecordRepository,
   IQuoteRepository,
   IQuoteRequestRepository,
-  IRecipientResponseHistoryRepository,
   IRequestRecipientRepository,
-  IStatusLogRepository,
   QuoteRequestDetailRecord,
 } from '../../src/modules/trading/application/ports/repositories/trading-repositories.port';
 import {
@@ -293,11 +289,12 @@ export function createTradingTestDeps() {
     findAdminQuoteRequests: vi.fn(async () => ({ items: [], total: 0 })),
   };
 
-  const contactEditHistoryRepo: { [K in keyof IContactEditHistoryRepository]: ReturnType<typeof vi.fn> } = {
-    create: vi.fn(),
-    listByRequestId: vi.fn(async () => []),
-    listEventsByRequestId: vi.fn(async () => []),
-    findEventsWithPagination: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
+  const readQueries: { [K in keyof ITradingReadQueries]: ReturnType<typeof vi.fn> } = {
+    findStatusEvents: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
+    findContactEvents: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
+    findRecipientResponseEvents: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
+    findAllocationEvents: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
+    findAllocationBatches: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
   };
 
   const recipientRepo: { [K in keyof IRequestRecipientRepository]: ReturnType<typeof vi.fn> } = {
@@ -314,14 +311,6 @@ export function createTradingTestDeps() {
     lockByRequestAndWorkshop: vi.fn(async () => null),
     lockByIds: vi.fn(async () => []),
     findRecipientsWithDetails: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
-  };
-
-  const recipientHistoryRepo: { [K in keyof IRecipientResponseHistoryRepository]: ReturnType<typeof vi.fn> } = {
-    create: vi.fn(),
-    listByRecipientId: vi.fn(async () => []),
-    listEventsByRecipientId: vi.fn(async () => []),
-    findEventsWithPagination: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
-    findSnapshotByQuoteVersion: vi.fn(async () => null),
   };
 
   const quoteRepo: { [K in keyof IQuoteRepository]: ReturnType<typeof vi.fn> } = {
@@ -352,28 +341,6 @@ export function createTradingTestDeps() {
     lockByIds: vi.fn(async () => []),
   };
 
-  const allocationBatchRepo: { [K in keyof IAllocationBatchRepository]: ReturnType<typeof vi.fn> } = {
-    replaceForAllocation: vi.fn(async ({ links }) => links),
-    listByAllocationId: vi.fn(async () => []),
-    findBatchesWithPagination: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
-  };
-
-  const allocationLogRepo: { [K in keyof IAllocationLogRepository]: ReturnType<typeof vi.fn> } = {
-    create: vi.fn(),
-    createMany: vi.fn(async () => []),
-    listByAllocationId: vi.fn(async () => []),
-    listEventsByAllocationId: vi.fn(async () => []),
-    findEventsWithPagination: vi.fn(async () => ({ rows: [], totalRecords: 0 })),
-  };
-
-  const statusLogRepo: { [K in keyof IStatusLogRepository]: ReturnType<typeof vi.fn> } = {
-    create: vi.fn(),
-    createMany: vi.fn(async () => []),
-    listByRequestId: vi.fn(async () => []),
-    listEventsByRequestId: vi.fn(async () => []),
-    findEventsWithPagination: vi.fn(async () => ({ rows: [], totalRecords: 0, items: [], total: 0 })),
-  };
-
   const idempotencyRepo: { [K in keyof IIdempotencyRecordRepository]: ReturnType<typeof vi.fn> } = {
     findByScope: vi.fn(async () => null),
     findAndVerifyReplay: vi.fn(async () => null),
@@ -386,15 +353,11 @@ export function createTradingTestDeps() {
     workshopContract,
     catalogContract,
     traceabilityContract,
+    readQueries: readQueries as unknown as ITradingReadQueries & typeof readQueries,
     quoteRequestRepo: quoteRequestRepo as unknown as IQuoteRequestRepository & typeof quoteRequestRepo,
-    contactEditHistoryRepo: contactEditHistoryRepo as unknown as IContactEditHistoryRepository & typeof contactEditHistoryRepo,
     recipientRepo: recipientRepo as unknown as IRequestRecipientRepository & typeof recipientRepo,
-    recipientHistoryRepo: recipientHistoryRepo as unknown as IRecipientResponseHistoryRepository & typeof recipientHistoryRepo,
     quoteRepo: quoteRepo as unknown as IQuoteRepository & typeof quoteRepo,
     allocationRepo: allocationRepo as unknown as IAllocationRepository & typeof allocationRepo,
-    allocationBatchRepo: allocationBatchRepo as unknown as IAllocationBatchRepository & typeof allocationBatchRepo,
-    allocationLogRepo: allocationLogRepo as unknown as IAllocationLogRepository & typeof allocationLogRepo,
-    statusLogRepo: statusLogRepo as unknown as IStatusLogRepository & typeof statusLogRepo,
     idempotencyRepo: idempotencyRepo as unknown as IIdempotencyRecordRepository & typeof idempotencyRepo,
   };
 }

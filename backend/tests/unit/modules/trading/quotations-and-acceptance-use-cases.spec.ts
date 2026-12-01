@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  AcceptQuoteUseCase,
-  DeclineQuoteRequestUseCase,
-  GetRecipientResponseHistoryUseCase,
-  ListQuoteRequestQuotesUseCase,
-  SubmitQuoteUseCase,
-  WithdrawQuoteUseCase,
-} from '../../../../src/modules/trading/application/use-cases';
+import { QuotationService } from '../../../../src/modules/trading/application/services';
+import { AcceptQuotationWorkflow } from '../../../../src/workflows/accept-quotation';
 import {
   BiddingClosedError,
   DeadlineViolationError,
@@ -31,16 +25,27 @@ import {
   makeRequest,
 } from '../../../support/trading-unit-harness';
 
-describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (UC-16, UC-18, UC-19, BR-14..16, BR-20)', () => {
-  it('DeclineQuoteRequest records artisan decline when open and blocks after quote or close (BR-15)', async () => {
+function createService(deps: ReturnType<typeof createTradingTestDeps>) {
+  return new QuotationService(
+    deps.txRunner,
+    deps.quoteRequestRepo,
+    deps.recipientRepo,
+    deps.quoteRepo,
+    deps.readQueries,
+    deps.workshopContract,
+  );
+}
+
+describe('QuotationService & AcceptQuotationWorkflow — All Quotation & Acceptance Endpoints (UC-16, UC-18, UC-19, BR-14..16, BR-20)', () => {
+  it('declineRequest records artisan decline when open and blocks after quote or close (BR-15)', async () => {
     const deps = createTradingTestDeps();
     const req = makeRequest({ status: 'sent_to_artisans', version: 2 });
     const pendingRec = makeRecipient({ response_status: 'pending', version: 1 });
     deps.quoteRequestRepo.lockById.mockResolvedValue(req);
     deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(pendingRec);
 
-    const uc = new DeclineQuoteRequestUseCase(deps.txRunner, deps.quoteRequestRepo, deps.recipientRepo, deps.quoteRepo, deps.workshopContract);
-    const out = await uc.execute({
+    const service = createService(deps);
+    const out = await service.declineRequest({
       actor: ARTISAN,
       requestId: '1001',
       expectedRecipientVersion: 1,
@@ -51,13 +56,20 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     expect(out.recipient.version).toBe(2);
 
     // Already closed request cannot be declined
-    deps.quoteRequestRepo.lockById.mockResolvedValueOnce(makeRequest({ status: 'sent_to_artisans', bidding_closed_at: NOW }));
+    deps.quoteRequestRepo.lockById.mockResolvedValueOnce(
+      makeRequest({ status: 'sent_to_artisans', bidding_closed_at: NOW }),
+    );
     await expect(
-      uc.execute({ actor: ARTISAN, requestId: '1001', expectedRecipientVersion: 1, now: NOW }),
+      service.declineRequest({
+        actor: ARTISAN,
+        requestId: '1001',
+        expectedRecipientVersion: 1,
+        now: NOW,
+      }),
     ).rejects.toThrow(BiddingClosedError);
   });
 
-  it('SubmitQuote creates first quote (moving request to artisans_bidding), edits existing quote, and rejects invalid deadlines (BR-14)', async () => {
+  it('submitQuote creates first quote (moving request to artisans_bidding), edits existing quote, and rejects invalid deadlines (BR-14)', async () => {
     const deps = createTradingTestDeps();
     const sentReq = makeRequest({ status: 'sent_to_artisans', version: 2 });
     const pendingRec = makeRecipient({ response_status: 'pending', version: 1 });
@@ -65,8 +77,8 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(pendingRec);
     deps.quoteRepo.lockByRequestAndWorkshop.mockResolvedValue(null);
 
-    const uc = new SubmitQuoteUseCase(deps.txRunner, deps.quoteRequestRepo, deps.recipientRepo, deps.quoteRepo, deps.workshopContract);
-    const created = await uc.execute({
+    const service = createService(deps);
+    const created = await service.submitQuote({
       actor: ARTISAN,
       requestId: '1001',
       expectedRecipientVersion: 1,
@@ -82,10 +94,16 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     expect(deps.quoteRequestRepo.update).toHaveBeenCalledTimes(1); // sent_to_artisans -> artisans_bidding
 
     // Edit existing quote increments version 1 -> 2
-    deps.quoteRequestRepo.lockById.mockResolvedValue(makeRequest({ status: 'artisans_bidding', version: 3 }));
-    deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(makeRecipient({ response_status: 'quoted', version: 2 }));
-    deps.quoteRepo.lockByRequestAndWorkshop.mockResolvedValue(makeQuote({ version: 1 }));
-    const edited = await uc.execute({
+    deps.quoteRequestRepo.lockById.mockResolvedValue(
+      makeRequest({ status: 'artisans_bidding', version: 3 }),
+    );
+    deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(
+      makeRecipient({ response_status: 'quoted', version: 2 }),
+    );
+    deps.quoteRepo.lockByRequestAndWorkshop.mockResolvedValue(
+      makeQuote({ version: 1 }),
+    );
+    const edited = await service.submitQuote({
       actor: ARTISAN,
       requestId: '1001',
       expectedRecipientVersion: 2,
@@ -101,7 +119,7 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
 
     // Accept deadline >= committed delivery violates BR-14
     await expect(
-      uc.execute({
+      service.submitQuote({
         actor: ARTISAN,
         requestId: '1001',
         expectedRecipientVersion: 2,
@@ -115,14 +133,20 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     ).rejects.toThrow(DeadlineViolationError);
   });
 
-  it('WithdrawQuote succeeds even when bidding is closed and rejects withdrawal after acceptance (BR-15)', async () => {
+  it('withdrawQuote succeeds even when bidding is closed and rejects withdrawal after acceptance (BR-15)', async () => {
     const deps = createTradingTestDeps();
-    deps.quoteRequestRepo.lockById.mockResolvedValue(makeRequest({ status: 'artisans_bidding', bidding_closed_at: NOW, version: 3 }));
-    deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(makeRecipient({ response_status: 'quoted', version: 2 }));
-    deps.quoteRepo.lockByRequestAndWorkshop.mockResolvedValue(makeQuote({ version: 1 }));
+    deps.quoteRequestRepo.lockById.mockResolvedValue(
+      makeRequest({ status: 'artisans_bidding', bidding_closed_at: NOW, version: 3 }),
+    );
+    deps.recipientRepo.lockByRequestAndWorkshop.mockResolvedValue(
+      makeRecipient({ response_status: 'quoted', version: 2 }),
+    );
+    deps.quoteRepo.lockByRequestAndWorkshop.mockResolvedValue(
+      makeQuote({ version: 1 }),
+    );
 
-    const uc = new WithdrawQuoteUseCase(deps.txRunner, deps.quoteRequestRepo, deps.recipientRepo, deps.quoteRepo, deps.workshopContract);
-    const out = await uc.execute({
+    const service = createService(deps);
+    const out = await service.withdrawQuote({
       actor: ARTISAN,
       requestId: '1001',
       expectedRecipientVersion: 2,
@@ -134,55 +158,121 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     expect(out.result.quote.version).toBe(2);
 
     // Post-acceptance withdrawal rejected
-    deps.quoteRequestRepo.lockById.mockResolvedValueOnce(makeRequest({ status: 'buyer_accepted', version: 4 }));
+    deps.quoteRequestRepo.lockById.mockResolvedValueOnce(
+      makeRequest({ status: 'buyer_accepted', version: 4 }),
+    );
     await expect(
-      uc.execute({ actor: ARTISAN, requestId: '1001', expectedRecipientVersion: 2, expectedQuoteVersion: 1, withdrawReason: 'Muộn', now: NOW }),
+      service.withdrawQuote({
+        actor: ARTISAN,
+        requestId: '1001',
+        expectedRecipientVersion: 2,
+        expectedQuoteVersion: 1,
+        withdrawReason: 'Muộn',
+        now: NOW,
+      }),
     ).rejects.toThrow(InvalidStateTransitionError);
   });
 
-  it('ListQuoteRequestQuotes & GetRecipientResponseHistory isolate Artisan to own workshop while Buyer/Admin see all (BR-04, SEC-06)', async () => {
+  it('listQuotes & getRecipientResponseHistory isolate Artisan to own workshop while Buyer/Admin see all (BR-04, SEC-06)', async () => {
     const deps = createTradingTestDeps();
     deps.quoteRequestRepo.findById.mockResolvedValue(makeRequest());
-    deps.recipientRepo.findByRequestAndWorkshop.mockImplementation(async (_reqId: string, wsId: string) =>
-      wsId === '301' ? makeRecipient({ workshop_id: '301' }) : null,
+    deps.recipientRepo.findByRequestAndWorkshop.mockImplementation(
+      async (_reqId: string, wsId: string) =>
+        wsId === '301' ? makeRecipient({ workshop_id: '301' }) : null,
     );
-    deps.recipientRepo.findById.mockResolvedValue(makeRecipient({ id: '2001', workshop_id: '301' }));
+    deps.recipientRepo.findById.mockResolvedValue(
+      makeRecipient({ id: '2001', workshop_id: '301' }),
+    );
     deps.quoteRepo.findQuotesWithDetails.mockResolvedValue({
-      rows: [{ entity: makeQuote(), workshop: { id: '301', name: 'Xưởng Gốm Minh Long', status: 'active' } }],
+      rows: [
+        {
+          entity: makeQuote(),
+          workshop: { id: '301', name: 'Xưởng Gốm Minh Long', status: 'active' },
+        },
+      ],
       totalRecords: 1,
     });
-    deps.recipientHistoryRepo.findEventsWithPagination.mockResolvedValue({
-      rows: [{ id: '1', event_type: 'quote_submitted', quote_id: '401', quote_version: 1, quote_snapshot: null, reason: null, performed_by: { id: '20', display_name: 'Artisan' }, created_at: NOW.toISOString() }],
+    deps.readQueries.findRecipientResponseEvents.mockResolvedValue({
+      rows: [
+        {
+          id: '1',
+          event_type: 'quote_submitted',
+          quote_id: '401',
+          quote_version: 1,
+          quote_snapshot: null,
+          reason: null,
+          performed_by: { id: '20', display_name: 'Artisan' },
+          created_at: NOW.toISOString(),
+        },
+      ],
       totalRecords: 1,
     });
 
-    const listQuotes = new ListQuoteRequestQuotesUseCase(deps.txRunner, deps.quoteRequestRepo, deps.recipientRepo, deps.quoteRepo);
-    expect((await listQuotes.execute({ actor: BUYER, requestId: '1001' })).data).toHaveLength(1);
-    expect((await listQuotes.execute({ actor: ARTISAN, requestId: '1001' })).data).toHaveLength(1);
-    expect(deps.quoteRepo.findQuotesWithDetails).toHaveBeenLastCalledWith(expect.objectContaining({ workshopId: '301' }), expect.anything());
-    await expect(listQuotes.execute({ actor: OTHER_ARTISAN, requestId: '1001' })).rejects.toThrow(QuoteRequestNotFoundError);
+    const service = createService(deps);
+    expect(
+      (await service.listQuotes({ actor: BUYER, requestId: '1001' })).data,
+    ).toHaveLength(1);
+    expect(
+      (await service.listQuotes({ actor: ARTISAN, requestId: '1001' })).data,
+    ).toHaveLength(1);
+    expect(deps.quoteRepo.findQuotesWithDetails).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workshopId: '301' }),
+      expect.anything(),
+    );
+    await expect(
+      service.listQuotes({ actor: OTHER_ARTISAN, requestId: '1001' }),
+    ).rejects.toThrow(QuoteRequestNotFoundError);
 
-    const recHistory = new GetRecipientResponseHistoryUseCase(deps.txRunner, deps.quoteRequestRepo, deps.recipientRepo, deps.recipientHistoryRepo);
-    expect((await recHistory.execute({ actor: ADMIN, requestId: '1001', recipientId: '2001' })).data).toHaveLength(1);
-    await expect(recHistory.execute({ actor: OTHER_ARTISAN, requestId: '1001', recipientId: '2001' })).rejects.toThrow(TradingResourceNotFoundError);
+    expect(
+      (
+        await service.getRecipientResponseHistory({
+          actor: ADMIN,
+          requestId: '1001',
+          recipientId: '2001',
+        })
+      ).data,
+    ).toHaveLength(1);
+    await expect(
+      service.getRecipientResponseHistory({
+        actor: OTHER_ARTISAN,
+        requestId: '1001',
+        recipientId: '2001',
+      }),
+    ).rejects.toThrow(TradingResourceNotFoundError);
   });
 
-  it('AcceptQuoteUseCase delegates atomic direct acceptance through AcceptQuotationWorkflow (BR-16, BR-20)', async () => {
+  it('AcceptQuotationWorkflow orchestrates atomic direct acceptance through ITradingContract (BR-16, BR-20)', async () => {
     const deps = createTradingTestDeps();
     const trading = new MockTradingContract();
     trading.findAcceptanceReplay.mockResolvedValue(null);
     trading.prepareAcceptance.mockResolvedValue({ workshopIds: ['301'] });
     trading.accept.mockResolvedValue({
-      data: { request_id: '1001', request_status: 'buyer_accepted', request_version: 4, allocations: [makeAllocationDto()] },
+      data: {
+        request_id: '1001',
+        request_status: 'buyer_accepted',
+        request_version: 4,
+        allocations: [makeAllocationDto()],
+      },
       operation: {
         id: '9001',
         replayed: false,
         committed_at: NOW.toISOString(),
-        current_state: { request: { id: '1001', status: 'buyer_accepted', version: 4, cancelled_at: null } },
+        current_state: {
+          request: {
+            id: '1001',
+            status: 'buyer_accepted',
+            version: 4,
+            cancelled_at: null,
+          },
+        },
       },
     });
 
-    const out = await new AcceptQuoteUseCase(deps.txRunner, trading, deps.workshopContract).execute({
+    const out = await new AcceptQuotationWorkflow(
+      deps.txRunner,
+      trading,
+      deps.workshopContract,
+    ).execute({
       actor: BUYER,
       requestId: '1001',
       quoteId: '401',
@@ -193,6 +283,9 @@ describe('Trading Quotation & Direct Acceptance Use Cases — All 6 Endpoints (U
     });
     expect(out.data.request_status).toBe('buyer_accepted');
     expect(out.data.allocations).toHaveLength(1);
-    expect(deps.workshopContract.lockAndAssertActive).toHaveBeenCalledWith(['301'], expect.anything());
+    expect(deps.workshopContract.lockAndAssertActive).toHaveBeenCalledWith(
+      ['301'],
+      expect.anything(),
+    );
   });
 });
