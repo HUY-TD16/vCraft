@@ -1,27 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ArgumentsHost, CallHandler, ExecutionContext } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
+import type { ArgumentsHost } from '@nestjs/common';
 import type { Response } from 'express';
-import { from } from 'rxjs';
 import { expect } from 'vitest';
 import { Prisma } from '../../src/generated/prisma/client';
 import type { TransactionContext } from '../../src/common/application/ports/transaction-runner';
 import type { AuthenticatedActor, Id } from '../../src/common/application/types/contract-types';
 import { BusinessRuleException } from '../../src/common/domain/errors/business-rule.exception';
 import { ProblemDetailsFilter } from '../../src/common/http/filters/problem-details.filter';
-import type { HttpResult } from '../../src/common/http/interceptors/response-envelope.interceptor';
 import { AppLogger } from '../../src/common/observability/app-logger';
-import { authenticatedActors } from '../../src/common/security/guards/authenticated-request';
 import type { PrismaService } from '../../src/infrastructure/database/prisma/prisma.service';
 import type { PrismaTransactionRunner } from '../../src/infrastructure/database/transactions/prisma-transaction-runner';
-import {
-  TRADING_MUTATION_METADATA_KEY,
-  TRADING_TX_REQUEST_KEY,
-  TradingCurrentStateResolver,
-  TradingMutationInterceptor,
-  type TradingMutationOptions,
-} from '../../src/modules/trading/adapters/http';
 import { EntityId, type AllocationStatus, type RequestStatus } from '../../src/modules/trading/domain';
 import { WorkshopSuspended } from '../../src/modules/workshops/domain/errors/workshop-suspended';
 import type { IWorkshopContract, WorkshopStatus } from '../../src/modules/workshops/public/contracts/workshop.contract';
@@ -204,10 +193,9 @@ export async function createPgTradingStack(
     idempotencyRepo?: unknown;
   } = {},
 ) {
-  const [reposMod, servicesMod, useCasesMod, workflowMod] = await Promise.all([
+  const [reposMod, servicesMod, workflowMod] = await Promise.all([
     import('../../src/modules/trading/adapters/persistence/repositories'),
     import('../../src/modules/trading/application/services'),
-    import('../../src/modules/trading/application/use-cases'),
     import('../../src/workflows/accept-quotation'),
   ]);
 
@@ -217,12 +205,19 @@ export async function createPgTradingStack(
   const quoteRepo = (overrides.quoteRepo as InstanceType<typeof reposMod.PrismaQuoteRepository>) ?? new reposMod.PrismaQuoteRepository(txRunner);
   const allocationRepo = (overrides.allocationRepo as InstanceType<typeof reposMod.PrismaAllocationRepository>) ?? new reposMod.PrismaAllocationRepository(txRunner);
   const idempotencyRepo = (overrides.idempotencyRepo as InstanceType<typeof reposMod.PrismaIdempotencyRecordRepository>) ?? new reposMod.PrismaIdempotencyRecordRepository(txRunner);
+  const readQueries = new reposMod.PrismaTradingReadQueries(txRunner);
 
   const acceptanceService = new servicesMod.TradingAcceptanceService(quoteRequestRepo, recipientRepo, quoteRepo, allocationRepo, idempotencyRepo, wsContract);
   const acceptWorkflow = new workflowMod.AcceptQuotationWorkflow(txRunner, acceptanceService, wsContract);
-  const idempotencyService = new servicesMod.TradingIdempotencyService(idempotencyRepo, txRunner);
-  const stateResolver = new TradingCurrentStateResolver(quoteRequestRepo, allocationRepo, quoteRepo, recipientRepo);
-  const interceptor = new TradingMutationInterceptor(new Reflector(), idempotencyService, stateResolver);
+  const idempotencyService = new servicesMod.TradingIdempotencyService(
+    idempotencyRepo,
+    txRunner,
+    undefined,
+    { quoteRequestRepo, allocationRepo, quoteRepo, recipientRepo },
+  );
+  const quoteRequests = new servicesMod.QuoteRequestService(txRunner, quoteRequestRepo, recipientRepo, allocationRepo, readQueries);
+  const quotations = new servicesMod.QuotationService(txRunner, quoteRequestRepo, recipientRepo, quoteRepo, readQueries, wsContract);
+  const fulfillment = new servicesMod.FulfillmentService(txRunner, quoteRequestRepo, allocationRepo, readQueries, wsContract);
 
   return {
     wsContract,
@@ -230,70 +225,13 @@ export async function createPgTradingStack(
     acceptanceService,
     acceptWorkflow,
     idempotencyService,
-    interceptor,
     createCleanupService: (nowFn: () => Date) => new servicesMod.IdempotencyCleanupService(idempotencyRepo, txRunner, nowFn),
-    useCases: {
-      updateContact: new useCasesMod.UpdateRecipientContactUseCase(txRunner, quoteRequestRepo),
-      decline: new useCasesMod.DeclineQuoteRequestUseCase(txRunner, quoteRequestRepo, recipientRepo, quoteRepo, wsContract),
-      withdraw: new useCasesMod.WithdrawQuoteUseCase(txRunner, quoteRequestRepo, recipientRepo, quoteRepo, wsContract),
-      startProduction: new useCasesMod.StartAllocationProductionUseCase(txRunner, allocationRepo, quoteRequestRepo, wsContract),
-      confirmDelivery: new useCasesMod.ConfirmDeliveryUseCase(txRunner, quoteRequestRepo, allocationRepo),
-      adminCancel: new useCasesMod.CancelQuoteRequestByAdminUseCase(txRunner, quoteRequestRepo),
+    services: {
+      quoteRequests,
+      quotations,
+      fulfillment,
     },
   };
-}
-
-/** Invokes production `TradingMutationInterceptor` directly with a synthetic HTTP context. */
-export async function invokeThroughTradingInterceptor<TData>(params: {
-  readonly interceptor: TradingMutationInterceptor;
-  readonly options: TradingMutationOptions;
-  readonly actor: AuthenticatedActor;
-  readonly objectId: string;
-  readonly idempotencyKey: string;
-  readonly body: Record<string, unknown>;
-  readonly handler: (tx: TransactionContext) => Promise<{ readonly data: TData; readonly currentState: unknown }>;
-}): Promise<HttpResult<TData, unknown>> {
-  const req: Record<PropertyKey, unknown> = {
-    headers: { 'x-idempotency-key': params.idempotencyKey },
-    params: { id: params.objectId },
-    body: params.body,
-    get: (name: string) => (name.toLowerCase() === 'x-idempotency-key' ? params.idempotencyKey : undefined),
-  };
-  authenticatedActors.set(req as never, params.actor);
-
-  const res = { statusCode: 200, headersSent: false, status: (code: number) => ((res.statusCode = code), res) };
-  const handlerFn = () => undefined;
-  class SyntheticController {}
-  Reflect.defineMetadata(TRADING_MUTATION_METADATA_KEY, params.options, handlerFn);
-
-  const ctx = {
-    getHandler: () => handlerFn,
-    getClass: () => SyntheticController,
-    switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }),
-  } as unknown as ExecutionContext;
-
-  const next: CallHandler = {
-    handle: () =>
-      from(
-        Promise.resolve().then(() => {
-          const tx = req[TRADING_TX_REQUEST_KEY] as TransactionContext | undefined;
-          if (!tx) throw new Error('Expected active TransactionContext on request.');
-          return params.handler(tx);
-        }),
-      ),
-  };
-
-  const obs$ = await params.interceptor.intercept(ctx, next);
-  return new Promise<HttpResult<TData, unknown>>((resolve, reject) => {
-    let emitted: HttpResult<TData, unknown> | undefined;
-    obs$.subscribe({
-      next: (val) => {
-        emitted = val as HttpResult<TData, unknown>;
-      },
-      error: reject,
-      complete: () => (emitted ? resolve(emitted) : reject(new Error('Interceptor completed without emitting.'))),
-    });
-  });
 }
 
 export interface SeededWorkshopFixture {

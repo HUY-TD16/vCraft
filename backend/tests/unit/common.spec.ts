@@ -48,9 +48,9 @@ describe('GlobalValidationPipe', () => {
   const globalPipe = new GlobalValidationPipe();
   class SampleDto extends createZodDto(z.strictObject({ id: z.string().min(1) })) {}
 
-  it('allows param without schema to pass through without error', () => {
+  it('fails closed when param lacks a DTO schema', () => {
     const metadata: ArgumentMetadata = { type: 'param', metatype: String, data: 'id' };
-    expect(globalPipe.transform('123', metadata)).toBe('123');
+    expect(() => globalPipe.transform('123', metadata)).toThrow(InternalServerErrorException);
   });
 
   it('validates param with schema if schema is provided', () => {

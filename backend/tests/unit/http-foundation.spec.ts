@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Body, Controller, Get, HttpCode, Module, Post, Query, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Param, Post, Query, StreamableFile } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -18,11 +18,14 @@ class InputDto extends createZodDto(z.strictObject({
   items: z.array(z.strictObject({ quantity: z.int().positive() })),
 })) {}
 class QueryDto extends createZodDto(paginationQuery.extend({ enabled: queryBoolean.optional() })) {}
+class ParamDto extends createZodDto(z.strictObject({ id: z.string().regex(/^[1-9][0-9]*$/) })) {}
 
 @Controller('fixture')
 class FixtureController {
   @Post() input(@Body() body: InputDto) { return body; }
   @Get() query(@Query() query: QueryDto) { return query; }
+  @Get('items/:id') item(@Param() params: ParamDto) { return params; }
+  @Get('untyped-param/:id') untypedParam(@Param('id') id: string) { return { id }; }
   @Get('page') page() { return new HttpResult([], { pagination: { page: 1, limit: 20, total_records: 0, total_pages: 0 } }); }
   @Get('operation') operation() { return new HttpResult({ id: '1' }, { operation: {
     id: '2', replayed: false, committed_at: '2026-11-08T00:00:00.000Z', current_state: { id: '1' },
@@ -128,8 +131,21 @@ describe('global HTTP foundation', () => {
     expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from([137, 80, 78, 71]));
   });
 
-  it('fails closed for an endpoint missing its DTO schema', async () => {
+  it('fails closed for an endpoint missing its DTO schema and enforces Zod @Param validation', async () => {
     expect((await post('/fixture/untyped', { role: 'admin' })).status).toBe(500);
+    expect((await fetch(base + '/fixture/untyped-param/42')).status).toBe(500);
+
+    const goodParam = await fetch(base + '/fixture/items/42');
+    expect(goodParam.status).toBe(200);
+    expect(await goodParam.json()).toEqual({ success: true, data: { id: '42' } });
+
+    for (const badId of ['abc', '0']) {
+      const badParam = await fetch(base + '/fixture/items/' + badId);
+      const problem = await badParam.json();
+      expect(badParam.status).toBe(400);
+      expect(problem.code).toBe('INVALID_INPUT');
+      expect(problem.errors.map((e: { field: string }) => e.field)).toContain('/id');
+    }
   });
 
   it('normalizes stream errors before headers are sent without exposing file paths', async () => {

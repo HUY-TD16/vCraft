@@ -10,6 +10,7 @@ import {
   QuoteMapper,
   QuoteRequestMapper,
 } from '../../../../src/modules/trading/adapters/persistence';
+import { QuoteRequestMapper as QuoteRequestDtoMapper } from '../../../../src/modules/trading/application/mappers/quote-request.mapper';
 import { TradingAcceptanceService } from '../../../../src/modules/trading/application/services/trading-acceptance.service';
 import {
   AllocationBatchLink,
@@ -59,6 +60,55 @@ describe('Trading Persistence Mappers, Prisma Repositories & ITradingContract', 
     expect(allocBack).toMatchObject({ id: '5001', quote_id: '401', status: 'not_started', version: 1 });
 
     expect(IdempotencyRecordMapper.validateKey(`  ${VALID_UUID.toUpperCase()}  `)).toBe(VALID_UUID);
+
+    // Verify unified QuoteRequestDtoMapper BR-04 masking & quote eligibility evaluation
+    const maskedDto = QuoteRequestDtoMapper.toInvitedRequestDto(req, {
+      category: { id: '5', name: 'Gốm sứ' },
+      now: NOW,
+      ownRecipient: {
+        id: '2001',
+        request_id: req.id,
+        workshop: { id: '301', name: 'Xưởng Gốm Minh Long' },
+        response_status: 'quoted',
+        version: 1,
+        sent_at: NOW.toISOString(),
+        responded_at: NOW.toISOString(),
+        decline_reason: null,
+        eligibility_labels: [],
+      },
+      ownQuote: null,
+      ownAllocationId: null,
+    });
+    expect(maskedDto).not.toHaveProperty('recipient_phone');
+    expect(maskedDto).not.toHaveProperty('delivery_address');
+
+    const unlockedDto = QuoteRequestDtoMapper.toInvitedRequestDto(req, {
+      category: { id: '5', name: 'Gốm sứ' },
+      now: NOW,
+      ownRecipient: maskedDto.own_recipient,
+      ownQuote: null,
+      ownAllocationId: '5001',
+    });
+    expect(unlockedDto).toMatchObject({
+      own_allocation_id: '5001',
+      recipient_phone: req.recipient_phone,
+      delivery_address: req.delivery_address,
+    });
+
+    const summary = QuoteRequestDtoMapper.toSummaryDto(req, {
+      category: { id: '5', name: 'Gốm sứ' },
+      now: NOW,
+      quotes: [
+        {
+          status: 'active',
+          bid_accept_deadline: quote.bid_accept_deadline,
+          committed_delivery_at: quote.committed_delivery_at,
+          workshop: { status: 'active' },
+        },
+      ],
+    });
+    expect(summary.no_valid_quotes).toBe(false);
+    expect(summary.nearest_accept_deadline).toBe(quote.bid_accept_deadline.toISOString());
   });
 
   it('PrismaQuoteRequestRepository & PrismaAllocationRepository enforce expectedVersion 409 and batch logs via createMany', async () => {
@@ -121,8 +171,16 @@ describe('Trading Persistence Mappers, Prisma Repositories & ITradingContract', 
   // Verify real TradingAcceptanceService adheres to shared ITradingContract suite
   tradingContractSuite('TradingAcceptanceService (ITradingContract)', async () => {
     const deps = createTradingTestDeps();
-    let req = makeRequest({ version: 3 });
-    let quote = makeQuote({ version: 1 });
+    const futureBidDeadline = new Date(Date.now() + 7 * 86_400_000);
+    const futureCommittedDelivery = new Date(Date.now() + 14 * 86_400_000);
+    const futureDeliveryDeadline = new Date(Date.now() + 21 * 86_400_000);
+    const contractNow = new Date(Date.now());
+    let req = makeRequest({ version: 3, delivery_deadline: futureDeliveryDeadline });
+    let quote = makeQuote({
+      version: 1,
+      bid_accept_deadline: futureBidDeadline,
+      committed_delivery_at: futureCommittedDelivery,
+    });
     const recipient = makeRecipient({ version: 2 });
     let savedIdemp: unknown = null;
 
@@ -152,8 +210,8 @@ describe('Trading Persistence Mappers, Prisma Repositories & ITradingContract', 
     return {
       contract,
       runner: deps.txRunner,
-      validInput: { requestId: '1001', expectedRequestVersion: 3, actor: BUYER, quoteId: '401', expectedQuoteVersion: 1, idempotencyKey: VALID_UUID, now: NOW },
-      invalidQuoteInput: { requestId: '1001', expectedRequestVersion: 3, actor: BUYER, quoteId: '99999', expectedQuoteVersion: 1, idempotencyKey: VALID_UUID, now: NOW },
+      validInput: { requestId: '1001', expectedRequestVersion: 3, actor: BUYER, quoteId: '401', expectedQuoteVersion: 1, idempotencyKey: VALID_UUID, now: contractNow },
+      invalidQuoteInput: { requestId: '1001', expectedRequestVersion: 3, actor: BUYER, quoteId: '99999', expectedQuoteVersion: 1, idempotencyKey: VALID_UUID, now: contractNow },
       dispose: async () => {},
     };
   });

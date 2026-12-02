@@ -325,3 +325,50 @@ export class Invariant05ConcurrencyIdempotencyError extends ConcurrencyConflictE
     });
   }
 }
+
+/**
+ * Infrastructure-agnostic marker for a concurrent unique-key race on IdempotencyRecord
+ * (e.g., PostgreSQL P2002 / 25P02 aborted transaction) requiring outer replay recovery.
+ */
+export class IdempotencyUniqueRaceError extends Error {
+  override readonly cause?: unknown;
+
+  constructor(
+    message: string = 'Concurrent idempotency record collision.',
+    cause?: unknown,
+  ) {
+    super(message);
+    this.name = 'IdempotencyUniqueRaceError';
+    this.cause = cause;
+  }
+}
+
+export function isIdempotencyUniqueRaceError(error: unknown): boolean {
+  if (error instanceof IdempotencyUniqueRaceError) {
+    return true;
+  }
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as Record<string, unknown>;
+  if (err.code === 'P2002') {
+    return true;
+  }
+  if (
+    typeof err.message === 'string' &&
+    (err.message.includes('P2002') ||
+      err.message.toLowerCase().includes('unique constraint'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isConcurrentRaceDomainError(error: unknown): boolean {
+  return (
+    error instanceof TradingDomainError &&
+    !(error instanceof IdempotencyConflictError) &&
+    !(error instanceof InvalidTradingInputError) &&
+    !(error instanceof TradingPermissionDeniedError)
+  );
+}

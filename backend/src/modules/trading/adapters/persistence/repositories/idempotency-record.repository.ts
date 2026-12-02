@@ -10,6 +10,7 @@ import type {
 import type { IIdempotencyRecordRepository } from '../../../application/ports/repositories/trading-repositories.port';
 import {
   IdempotencyConflictError,
+  IdempotencyUniqueRaceError,
   TradingIdempotencyPolicy,
 } from '../../../domain';
 import { IdempotencyRecordMapper } from '../mappers/idempotency-record.mapper';
@@ -117,14 +118,24 @@ export class PrismaIdempotencyRecordRepository
             );
             return existing;
           }
+          throw new IdempotencyUniqueRaceError(
+            'Concurrent idempotency record collision.',
+            error,
+          );
         } catch (lookupError: unknown) {
           if (lookupError instanceof IdempotencyConflictError) {
             throw lookupError;
           }
+          if (lookupError instanceof IdempotencyUniqueRaceError) {
+            throw lookupError;
+          }
           // On real PostgreSQL, a P2002 puts the transaction into aborted state (25P02);
-          // rethrow the original P2002 so the transaction rolls back cleanly and the
+          // surface IdempotencyUniqueRaceError so the transaction rolls back cleanly and the
           // outer caller can recover via a fresh replay transaction.
-          throw error;
+          throw new IdempotencyUniqueRaceError(
+            'Concurrent idempotency record collision.',
+            error,
+          );
         }
       }
       throw error;

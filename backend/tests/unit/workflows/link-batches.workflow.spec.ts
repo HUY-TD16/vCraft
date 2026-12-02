@@ -5,6 +5,7 @@ import {
   InvalidStateTransitionError,
   InvalidTradingInputError,
 } from '../../../src/modules/trading/domain';
+import { TradingAcceptanceService } from '../../../src/modules/trading/application/services';
 import { LinkBatchesWorkflow } from '../../../src/workflows/link-batches';
 import {
   ARTISAN,
@@ -27,13 +28,18 @@ describe('LinkBatchesWorkflow (unit — UC-23, BR-24)', () => {
     deps.quoteRequestRepo.lockById.mockResolvedValue(req);
     deps.allocationRepo.lockById.mockResolvedValue(alloc);
     deps.allocationRepo.findById.mockResolvedValue(alloc);
+    const tradingContract = new TradingAcceptanceService(
+      deps.quoteRequestRepo,
+      deps.recipientRepo,
+      deps.quoteRepo,
+      deps.allocationRepo,
+      deps.idempotencyRepo,
+      deps.workshopContract,
+    );
     const workflow = new LinkBatchesWorkflow(
       deps.txRunner,
-      deps.allocationRepo,
-      deps.quoteRequestRepo,
+      tradingContract,
       deps.traceabilityContract,
-      deps.allocationBatchRepo,
-      deps.workshopContract,
     );
     return { deps, workflow };
   };
@@ -49,8 +55,10 @@ describe('LinkBatchesWorkflow (unit — UC-23, BR-24)', () => {
     });
     expect(out.allocation.version).toBe(3);
     expect(out.allocation.traceability_warning).toBeNull();
-    expect(deps.allocationBatchRepo.replaceForAllocation).toHaveBeenCalledTimes(1);
-    expect(deps.allocationRepo.update).toHaveBeenCalledTimes(1);
+    expect(deps.allocationRepo.update).toHaveBeenCalledWith(
+      expect.objectContaining({ syncBatchLinks: true }),
+      expect.anything(),
+    );
   });
 
   it('rejects unowned batch, missing allocation, over-capacity links, and non-in_production state without mutating', async () => {
