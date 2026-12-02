@@ -1,4 +1,9 @@
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type DynamicModule,
+  type ModuleMetadata,
+  type Provider,
+} from '@nestjs/common';
 import {
   TRANSACTION_RUNNER,
   type TransactionRunner,
@@ -29,78 +34,66 @@ import {
   BuyerTradingWorkflowController,
 } from './trading-workflows.controllers';
 
-@Module({
-  imports: [DatabaseModule, TradingModule],
-  controllers: [
-    BuyerTradingWorkflowController,
-    ArtisanTradingWorkflowController,
-  ],
-  providers: [
-    {
-      provide: SendRequestWorkflow,
-      useFactory: (
-        txRunner: TransactionRunner,
-        tradingContract: ITradingContract,
-        catalogContract?: ICatalogContract,
-        workshopContract?: IWorkshopContract,
-      ) => {
-        return new SendRequestWorkflow(
-          txRunner,
-          tradingContract,
-          catalogContract,
-          workshopContract,
-        );
-      },
-      inject: [
-        TRANSACTION_RUNNER,
-        TRADING_CONTRACT,
-        { token: CATALOG_CONTRACT, optional: true },
-        { token: WORKSHOP_CONTRACT, optional: true },
-      ],
-    },
-    {
-      provide: AcceptQuotationWorkflow,
-      useFactory: (
-        txRunner: TransactionRunner,
-        tradingContract: ITradingContract,
-        workshopContract?: IWorkshopContract,
-      ) => {
-        return new AcceptQuotationWorkflow(
-          txRunner,
-          tradingContract,
-          workshopContract,
-        );
-      },
-      inject: [
-        TRANSACTION_RUNNER,
-        TRADING_CONTRACT,
-        { token: WORKSHOP_CONTRACT, optional: true },
-      ],
-    },
-    {
-      provide: LinkBatchesWorkflow,
-      useFactory: (
-        txRunner: TransactionRunner,
-        tradingContract: ITradingContract,
-        traceabilityContract?: ITraceabilityContract,
-      ) => {
-        return new LinkBatchesWorkflow(
-          txRunner,
-          tradingContract,
-          traceabilityContract,
-        );
-      },
-      inject: [
-        TRANSACTION_RUNNER,
-        TRADING_CONTRACT,
-        { token: TRACEABILITY_CONTRACT, optional: true },
-      ],
-    },
-  ],
-  exports: [
-    SendRequestWorkflow,
-    AcceptQuotationWorkflow,
-    LinkBatchesWorkflow,
-  ],
-})
-export class TradingWorkflowsModule {}
+const workflowControllers = [
+  BuyerTradingWorkflowController,
+  ArtisanTradingWorkflowController,
+];
+
+const workflowProviders: Provider[] = [
+  {
+    provide: SendRequestWorkflow,
+    useFactory: (
+      txRunner: TransactionRunner,
+      tradingContract: ITradingContract,
+      catalogContract?: ICatalogContract,
+      workshopContract?: IWorkshopContract,
+    ) => new SendRequestWorkflow(txRunner, tradingContract, catalogContract, workshopContract),
+    inject: [
+      TRANSACTION_RUNNER,
+      TRADING_CONTRACT,
+      { token: CATALOG_CONTRACT, optional: true },
+      { token: WORKSHOP_CONTRACT, optional: true },
+    ],
+  },
+  {
+    provide: AcceptQuotationWorkflow,
+    useFactory: (
+      txRunner: TransactionRunner,
+      tradingContract: ITradingContract,
+      workshopContract?: IWorkshopContract,
+    ) => new AcceptQuotationWorkflow(txRunner, tradingContract, workshopContract),
+    inject: [
+      TRANSACTION_RUNNER,
+      TRADING_CONTRACT,
+      { token: WORKSHOP_CONTRACT, optional: true },
+    ],
+  },
+  {
+    provide: LinkBatchesWorkflow,
+    useFactory: (
+      txRunner: TransactionRunner,
+      tradingContract: ITradingContract,
+      traceabilityContract?: ITraceabilityContract,
+    ) => new LinkBatchesWorkflow(txRunner, tradingContract, traceabilityContract),
+    inject: [
+      TRANSACTION_RUNNER,
+      TRADING_CONTRACT,
+      { token: TRACEABILITY_CONTRACT, optional: true },
+    ],
+  },
+];
+
+@Module({})
+export class TradingWorkflowsModule {
+  static register(
+    dependencies: Pick<ModuleMetadata, 'imports'> = {},
+  ): DynamicModule {
+    return {
+      module: TradingWorkflowsModule,
+      imports: [DatabaseModule, TradingModule, ...(dependencies.imports ?? [])],
+      controllers: workflowControllers,
+      providers: workflowProviders,
+      exports: [SendRequestWorkflow, AcceptQuotationWorkflow, LinkBatchesWorkflow],
+    };
+  }
+}

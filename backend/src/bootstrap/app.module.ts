@@ -1,15 +1,36 @@
 import { Module } from '@nestjs/common';
-import { DatabaseModule } from '../infrastructure/database/database.module';
 import { SecurityModule } from '../common/security/security.module';
+import { DatabaseModule } from '../infrastructure/database/database.module';
+import { IdentityService } from '../modules/identity/application/services/identity.service';
+import { IdentityModule } from '../modules/identity/identity.module';
+import { MediaService } from '../modules/media/application/services/media.service';
+import { MediaModule } from '../modules/media/media.module';
+import { TraceabilityModule } from '../modules/traceability/traceability.module';
 import { TradingModule } from '../modules/trading/trading.module';
+import { WorkshopService } from '../modules/workshops/application/services/workshop.service';
+import { WorkshopsModule } from '../modules/workshops/workshops.module';
 import { TradingWorkflowsModule } from '../workflows/trading-workflows.module';
+
+const identityModule = IdentityModule.register(IdentityService);
+const mediaModule = MediaModule.register(MediaService, { imports: [identityModule] });
+const workshopsModule = WorkshopsModule.register(WorkshopService, { imports: [mediaModule] });
+const traceabilityModule = TraceabilityModule.register(undefined, {
+  imports: [mediaModule, workshopsModule],
+});
+const tradingWorkflowsModule = TradingWorkflowsModule.register({
+  imports: [traceabilityModule, workshopsModule],
+});
 
 @Module({
   imports: [
     DatabaseModule,
-    SecurityModule.register(),
+    SecurityModule.register([identityModule]),
+    identityModule,
+    mediaModule,
+    workshopsModule,
+    traceabilityModule,
     TradingModule,
-    TradingWorkflowsModule,
+    tradingWorkflowsModule,
   ],
   controllers: [],
   providers: [],
