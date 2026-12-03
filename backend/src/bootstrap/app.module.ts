@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { SecurityModule } from '../common/security/security.module';
 import { DatabaseModule } from '../infrastructure/database/database.module';
+import { CatalogService } from '../modules/catalog/application/services/catalog.service';
+import { CatalogModule } from '../modules/catalog/catalog.module';
 import { IdentityService } from '../modules/identity/application/services/identity.service';
 import { IdentityModule } from '../modules/identity/identity.module';
 import { MediaService } from '../modules/media/application/services/media.service';
@@ -17,8 +19,11 @@ const workshopsModule = WorkshopsModule.register(WorkshopService, { imports: [me
 const traceabilityModule = TraceabilityModule.register(undefined, {
   imports: [mediaModule, workshopsModule],
 });
+const catalogModule = CatalogModule.register(CatalogService, {
+  imports: [mediaModule, traceabilityModule],
+});
 const tradingWorkflowsModule = TradingWorkflowsModule.register({
-  imports: [traceabilityModule, workshopsModule],
+  imports: [catalogModule, traceabilityModule, workshopsModule],
 });
 
 @Module({
@@ -29,6 +34,7 @@ const tradingWorkflowsModule = TradingWorkflowsModule.register({
     mediaModule,
     workshopsModule,
     traceabilityModule,
+    catalogModule,
     TradingModule,
     tradingWorkflowsModule,
   ],
