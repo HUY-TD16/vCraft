@@ -12,6 +12,15 @@ import { CreateCategoryUseCase } from '../../../../src/modules/catalog/applicati
 import { DeleteCategoryUseCase } from '../../../../src/modules/catalog/application/use-cases/delete-category.use-case';
 import { CreateProductUseCase } from '../../../../src/modules/catalog/application/use-cases/create-product.use-case';
 import { DeleteProductUseCase } from '../../../../src/modules/catalog/application/use-cases/delete-product.use-case';
+import { UpdateCategoryUseCase } from '../../../../src/modules/catalog/application/use-cases/update-category.use-case';
+import { ListAdminCategoriesUseCase } from '../../../../src/modules/catalog/application/use-cases/list-admin-categories.use-case';
+import { ListPublicCategoriesUseCase } from '../../../../src/modules/catalog/application/use-cases/list-public-categories.use-case';
+import { ListPublicProductsUseCase } from '../../../../src/modules/catalog/application/use-cases/list-public-products.use-case';
+import { GetPublicProductUseCase } from '../../../../src/modules/catalog/application/use-cases/get-public-product.use-case';
+import { ListArtisanProductsUseCase } from '../../../../src/modules/catalog/application/use-cases/list-artisan-products.use-case';
+import { GetArtisanProductUseCase } from '../../../../src/modules/catalog/application/use-cases/get-artisan-product.use-case';
+import { UpdateProductUseCase } from '../../../../src/modules/catalog/application/use-cases/update-product.use-case';
+import { ChangeProductStatusUseCase } from '../../../../src/modules/catalog/application/use-cases/change-product-status.use-case';
 
 const NOW = new Date('2026-12-03T08:00:00.000Z');
 const tx = Object.freeze({}) as TransactionContext;
@@ -99,6 +108,34 @@ describe('Catalog application use cases', () => {
     expect(categories.delete).not.toHaveBeenCalled();
   });
 
+  it('updates a category only after locking it and rejects an unknown category', async () => {
+    const categories = {
+      lockById: vi.fn().mockResolvedValue(category()),
+      update: vi.fn(async (value: Category) => value),
+    } as unknown as ICategoryRepository;
+    const useCase = new UpdateCategoryUseCase(memoryRunner({}), categories);
+    await expect(useCase.execute({ actor: admin, categoryId: '7', name: 'Bát đĩa', isActive: false, now: NOW }))
+      .resolves.toEqual({ id: '7', name: 'Bát đĩa', is_active: false });
+    expect(categories.lockById).toHaveBeenCalledWith('7', tx);
+
+    (categories.lockById as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    await expect(useCase.execute({ actor: admin, categoryId: '99', name: 'Missing', isActive: true, now: NOW }))
+      .rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+  });
+
+  it('lists public active categories and requires Admin for the admin category query', async () => {
+    const queries = { findCategories: vi.fn().mockResolvedValue([category()]) } as unknown as ICatalogQueryPort;
+    const publicUseCase = new ListPublicCategoriesUseCase(memoryRunner({}), queries);
+    await expect(publicUseCase.execute()).resolves.toEqual([{ id: '7', name: 'Đồ gốm', is_active: true }]);
+    expect(queries.findCategories).toHaveBeenCalledWith({ isActive: true }, tx);
+
+    const adminUseCase = new ListAdminCategoriesUseCase(memoryRunner({}), queries);
+    await expect(adminUseCase.execute({ actor: artisan })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await expect(adminUseCase.execute({ actor: admin, isActive: false, search: 'Đồ' }))
+      .resolves.toEqual([{ id: '7', name: 'Đồ gốm', is_active: true }]);
+    expect(queries.findCategories).toHaveBeenLastCalledWith({ isActive: false, search: 'Đồ' }, tx);
+  });
+
   it('creates a product only after category and batch checks and updates Media in the same transaction', async () => {
     const saved = product({ id: '55' });
     const categories = { lockById: vi.fn().mockResolvedValue(category()) } as unknown as ICategoryRepository;
@@ -135,6 +172,77 @@ describe('Catalog application use cases', () => {
     expect(products.create).not.toHaveBeenCalled();
   });
 
+  it('updates an owned product and replaces its images through Media in the same transaction', async () => {
+    const current = product();
+    const products = {
+      lockById: vi.fn().mockResolvedValue(current),
+      update: vi.fn(async (value: Product) => value),
+    } as unknown as IProductRepository;
+    const queries = { findOwnProduct: vi.fn(async (_id: string, _workshopId: string) => record(current.update({
+      write: { batch_id: current.batch_id, category_id: current.category_id, name: 'Bình mới', price: 20_000, description: null, image_ids: ['14'] },
+      currentBatchStatus: 'draft', selectedBatchStatus: 'draft', now: NOW,
+    }))) } as unknown as ICatalogQueryPort;
+    const traceability = { get: () => ({ assertBatch: vi.fn().mockResolvedValue({ status: 'draft' }) }) } as unknown as ITraceabilityContractResolver;
+    const replaceImages = vi.fn().mockResolvedValue(undefined);
+    const useCase = new UpdateProductUseCase(memoryRunner({}), {} as ICategoryRepository, products, queries, traceability, mediaResolver(replaceImages));
+
+    const result = await useCase.execute({ actor: artisan, productId: current.id, write: {
+      batchId: current.batch_id, categoryId: current.category_id, name: 'Bình mới', price: 20_000, description: null, imageIds: ['14'],
+    }, now: NOW });
+    expect(result.name).toBe('Bình mới');
+    expect(replaceImages).toHaveBeenCalledWith(expect.objectContaining({ contextId: current.id, imageIds: ['14'] }), tx);
+    expect(products.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Bình mới' }), tx);
+  });
+
+  it('publishes only after validating the batch and current image set', async () => {
+    const draft = product();
+    const products = { lockById: vi.fn().mockResolvedValue(draft), update: vi.fn(async (value: Product) => value) } as unknown as IProductRepository;
+    const queries = { findOwnProduct: vi.fn(async () => record(draft.publish({ batchStatus: 'published', now: NOW }))) } as unknown as ICatalogQueryPort;
+    const assertBatch = vi.fn().mockResolvedValue({ status: 'published' });
+    const traceability = { get: () => ({ assertBatch }) } as unknown as ITraceabilityContractResolver;
+    const useCase = new ChangeProductStatusUseCase(memoryRunner({}), products, queries, traceability, mediaResolver());
+
+    const result = await useCase.execute({ actor: artisan, productId: draft.id, status: 'published', now: NOW });
+    expect(result.status).toBe('published');
+    expect(assertBatch).toHaveBeenCalledWith({ batchId: draft.batch_id, workshopId: '30', requirePublished: false }, tx);
+
+    const noImages = product({ image_ids: [] });
+    (products.lockById as ReturnType<typeof vi.fn>).mockResolvedValueOnce(noImages);
+    await expect(useCase.execute({ actor: artisan, productId: noImages.id, status: 'published', now: NOW }))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it('maps public list/detail and own list/detail responses through Media image DTOs', async () => {
+    const published = product().publish({ batchStatus: 'published', now: NOW });
+    const publishedRecord = record(published);
+    const publicPage = {
+      data: [publishedRecord],
+      pagination: { page: 1, limit: 20, total_records: 1, total_pages: 1 },
+    };
+    const queries = {
+      listPublicProducts: vi.fn().mockResolvedValue(publicPage),
+      findPublicProduct: vi.fn().mockResolvedValue(publishedRecord),
+      listOwnProducts: vi.fn().mockResolvedValue([record()]),
+      findOwnProduct: vi.fn().mockResolvedValue(record()),
+    } as unknown as ICatalogQueryPort;
+    const media = mediaResolver();
+
+    const listPublic = new ListPublicProductsUseCase(memoryRunner({}), queries, media);
+    const publicResult = await listPublic.execute({ page: 1, limit: 20 });
+    expect(publicResult.data[0]).toMatchObject({ id: published.id, thumbnail_url: '/media/12/thumbnail' });
+    expect(publicResult.pagination.total_records).toBe(1);
+
+    const getPublic = new GetPublicProductUseCase(memoryRunner({}), queries, media);
+    await expect(getPublic.execute({ productId: published.id })).resolves.toMatchObject({
+      id: published.id, images: [{ id: '12' }], batch: { trace_url: '/api/v1/trace/qr-token' },
+    });
+    const listOwn = new ListArtisanProductsUseCase(memoryRunner({}), queries, media);
+    await expect(listOwn.execute({ actor: artisan })).resolves.toMatchObject([{ id: '11', status: 'draft', images: [{ id: '12' }] }]);
+    const getOwn = new GetArtisanProductUseCase(memoryRunner({}), queries, media);
+    await expect(getOwn.execute({ actor: artisan, productId: '11' })).resolves.toMatchObject({ id: '11', status: 'draft' });
+    expect(queries.listOwnProducts).toHaveBeenCalledWith({ workshopId: '30', status: undefined, categoryId: undefined, batchId: undefined, search: undefined }, tx);
+  });
+
   it('hides another artisan’s product as not found and leaves Media unchanged', async () => {
     const products = { lockById: vi.fn().mockResolvedValue(product()) } as unknown as IProductRepository;
     const replaceImages = vi.fn();
@@ -142,6 +250,25 @@ describe('Catalog application use cases', () => {
 
     await expect(useCase.execute({ actor: anotherArtisan, productId: '11' })).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
     expect(replaceImages).not.toHaveBeenCalled();
+  });
+
+  it('deletes an owned draft and delegates image detachment to Media in the same transaction', async () => {
+    const draft = product();
+    const events: string[] = [];
+    const products = {
+      lockById: vi.fn().mockResolvedValue(draft),
+      isReferenced: vi.fn().mockResolvedValue(false),
+      delete: vi.fn(async () => { events.push('delete product'); }),
+    } as unknown as IProductRepository;
+    const replaceImages = vi.fn(async (
+      _input: Parameters<import('../../../../src/modules/media/public/contracts/media.contract').IMediaContract['replaceImages']>[0],
+      context: TransactionContext,
+    ) => { events.push('detach images'); expect(context).toBe(tx); });
+    const useCase = new DeleteProductUseCase(memoryRunner({}), products, mediaResolver(replaceImages));
+
+    await expect(useCase.execute({ actor: artisan, productId: draft.id })).resolves.toBeUndefined();
+    expect(events).toEqual(['detach images', 'delete product']);
+    expect(products.isReferenced).toHaveBeenCalledWith(draft.id, tx);
   });
 
   it('rolls back product creation when Media rejects the image replacement', async () => {
