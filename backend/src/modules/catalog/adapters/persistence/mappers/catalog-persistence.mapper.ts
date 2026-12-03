@@ -1,7 +1,7 @@
-import type { Id } from '../../../../common/application/types/contract-types';
-import { Category } from '../../domain/entities/category.entity';
-import { Product } from '../../domain/entities/product.entity';
-import type { CatalogProductRecord } from '../../application/dtos/catalog-use-case.dtos';
+import type { Id } from '../../../../../common/application/types/contract-types';
+import { Category } from '../../../domain/entities/category.entity';
+import { Product } from '../../../domain/entities/product.entity';
+import type { CatalogProductRecord } from '../../../application/dtos/catalog-use-case.dtos';
 
 const MAX_BIGINT = 9_223_372_036_854_775_807n;
 const ID_PATTERN = /^[1-9][0-9]{0,18}$/;

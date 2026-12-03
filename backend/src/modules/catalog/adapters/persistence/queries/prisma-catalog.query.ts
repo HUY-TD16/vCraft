@@ -32,10 +32,11 @@ export class PrismaCatalogQuery implements ICatalogQueryPort {
       ...(input.categoryId ? { category_id: catalogIdToBigInt(input.categoryId) } : {}),
       ...(input.workshopId ? { workshop_id: catalogIdToBigInt(input.workshopId) } : {}),
     };
-    const [total, rows] = await Promise.all([
-      client.product.count({ where }),
-      client.product.findMany({ where, include: productRelations, orderBy: [{ created_at: 'desc' }, { id: 'desc' }], skip: (input.page - 1) * input.limit, take: input.limit }),
-    ]);
+    const total = await client.product.count({ where });
+    const rows = await client.product.findMany({
+      where, include: productRelations, orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      skip: (input.page - 1) * input.limit, take: input.limit,
+    });
     const records = await this.attachImages(rows, tx);
     return Object.freeze({
       data: Object.freeze(records),

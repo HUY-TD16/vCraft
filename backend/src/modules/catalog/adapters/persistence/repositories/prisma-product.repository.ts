@@ -28,10 +28,11 @@ export class PrismaProductRepository implements IProductRepository {
     const rows = await client.$queryRaw<Array<{ id: bigint }>>(lockCatalogProductQuery(catalogIdToBigInt(productId)));
     if (rows.length === 0) return null;
     const id = rows[0].id;
-    const [row, images] = await Promise.all([
-      client.product.findUnique({ where: { id } }),
-      client.image.findMany({ where: { context_type: 'product', context_id: id, is_attached: true }, select: { id: true }, orderBy: { id: 'asc' } }),
-    ]);
+    const row = await client.product.findUnique({ where: { id } });
+    const images = await client.image.findMany({
+      where: { context_type: 'product', context_id: id, is_attached: true },
+      select: { id: true }, orderBy: { id: 'asc' },
+    });
     return row ? productFromRows(row, images.map(image => image.id)) : null;
   }
 

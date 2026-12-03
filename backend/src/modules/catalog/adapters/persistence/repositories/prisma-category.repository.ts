@@ -51,10 +51,8 @@ export class PrismaCategoryRepository implements ICategoryRepository {
   async isReferenced(categoryId: Id, tx: TransactionContext): Promise<boolean> {
     const id = catalogIdToBigInt(categoryId);
     const client = this.runner.getClient(tx);
-    const [products, quoteRequests] = await Promise.all([
-      client.product.count({ where: { category_id: id } }),
-      client.quoteRequest.count({ where: { category_id: id } }),
-    ]);
+    const products = await client.product.count({ where: { category_id: id } });
+    const quoteRequests = await client.quoteRequest.count({ where: { category_id: id } });
     return products > 0 || quoteRequests > 0;
   }
 
