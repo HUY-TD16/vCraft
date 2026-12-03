@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { BusinessRuleException } from '../../../../common/domain/errors/business-rule.exception';
 import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
 import type { Id, TrustedActor } from '../../../../common/application/types/contract-types';
-import type { ICatalogContract } from '../../public/contracts/catalog.contract';
+import type { ICatalogContract } from '../../public';
 import { CATALOG_QUERY_PORT, type ICatalogQueryPort } from '../ports/queries/catalog-query.port';
 
 const byNumericId = (left: Id, right: Id): number => {
