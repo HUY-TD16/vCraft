@@ -6,17 +6,13 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
-  InternalServerErrorException,
-  Optional,
   Param,
   Post,
   Query,
-  Req,
-  UseInterceptors,
+  Res,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import type { TransactionContext } from '../../../../../common/application/ports/transaction-runner';
+import type { Response } from 'express';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor } from '../../../../../common/security/guards/authenticated-request';
@@ -29,39 +25,29 @@ import {
   ApiZodParameters,
 } from '../../../../../common/http/swagger/api-contract.decorators';
 import {
+  declineOperationResponseSchema,
+  DeclineQuoteRequestDto,
+  EntityIdParamDto,
   invitedRequestDtoResponseSchema,
   ListArtisanQuoteRequestsQueryDto,
-} from '../dtos/list-artisan-quote-requests.dto';
-import {
-  DeclineQuoteRequestDto,
-  declineOperationResponseSchema,
-  recipientDtoResponseSchema,
-} from '../dtos/decline-quote-request.dto';
-import {
-  SubmitQuoteDto,
   quoteMutationDtoResponseSchema,
+  recipientDtoResponseSchema,
+  SubmitQuoteDto,
   submitQuoteOperationResponseSchema,
-} from '../dtos/submit-quote.dto';
-import {
   WithdrawQuoteDto,
   withdrawQuoteOperationResponseSchema,
-} from '../dtos/withdraw-quote.dto';
-import { ListArtisanQuoteRequestsUseCase } from '../../../application/use-cases/requests/list-artisan-quote-requests.use-case';
-import { DeclineQuoteRequestUseCase } from '../../../application/use-cases/quotations/decline-quote-request.use-case';
-import { SubmitQuoteUseCase } from '../../../application/use-cases/quotations/submit-quote.use-case';
-import { WithdrawQuoteUseCase } from '../../../application/use-cases/quotations/withdraw-quote.use-case';
+} from '../dtos';
 import {
-  TradingMutation,
-  TRADING_TX_REQUEST_KEY,
-} from '../decorators/trading-mutation.decorator';
-import {
-  TradingMutationInterceptor,
-  type HandlerMutationResult,
-} from '../interceptors/trading-mutation.interceptor';
+  QuotationService,
+  QuoteRequestService,
+  TradingIdempotencyService,
+} from '../../../application/services';
+import { IdempotencyKey } from '../decorators/trading-mutation.decorator';
 import type {
   InvitedRequestDto,
   QuoteMutationDto,
   RecipientDto,
+  TradingCurrentStateDto,
 } from '../../../application/dtos/trading-persistence.dtos';
 
 @ApiTags('trading')
@@ -69,17 +55,12 @@ import type {
 @Roles('artisan')
 export class ArtisanQuoteRequestController {
   constructor(
-    @Inject(ListArtisanQuoteRequestsUseCase)
-    private readonly listArtisanQuoteRequestsUseCase: ListArtisanQuoteRequestsUseCase,
-    @Optional()
-    @Inject(DeclineQuoteRequestUseCase)
-    private readonly declineQuoteRequestUseCase?: DeclineQuoteRequestUseCase,
-    @Optional()
-    @Inject(SubmitQuoteUseCase)
-    private readonly submitQuoteUseCase?: SubmitQuoteUseCase,
-    @Optional()
-    @Inject(WithdrawQuoteUseCase)
-    private readonly withdrawQuoteUseCase?: WithdrawQuoteUseCase,
+    @Inject(QuoteRequestService)
+    private readonly quoteRequestService: QuoteRequestService,
+    @Inject(QuotationService)
+    private readonly quotationService: QuotationService,
+    @Inject(TradingIdempotencyService)
+    private readonly idempotencyService: TradingIdempotencyService,
   ) {}
 
   @Get()
@@ -102,34 +83,20 @@ export class ArtisanQuoteRequestController {
     @CurrentActor() actor: AuthenticatedActor,
     @Query() query: ListArtisanQuoteRequestsQueryDto,
   ): Promise<HttpResult<readonly InvitedRequestDto[]>> {
-    const result = await this.listArtisanQuoteRequestsUseCase.execute({
+    const page = await this.quoteRequestService.listForArtisan({
       actor,
       query,
     });
-    return HttpResult.paginated(result.items, result.total, {
-      page: query.page,
-      limit: query.limit,
-    });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Post(':id/decline')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(TradingMutationInterceptor)
-  @TradingMutation({
-    action: 'decline',
-    objectType: 'QuoteRequest',
-    objectIdParam: 'id',
-    expectedVersionField: 'expected_recipient_version',
-  })
   @ApiOperation({
     summary: 'Nghệ nhân từ chối tham gia chào giá cho yêu cầu được mời',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiIdempotencyKey()
   @ApiZodBody(DeclineQuoteRequestDto)
   @ApiDataResponse(recipientDtoResponseSchema, {
@@ -154,64 +121,42 @@ export class ArtisanQuoteRequestController {
   )
   async declineQuoteRequest(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Body() dto: DeclineQuoteRequestDto,
-    @Req() req?: Request & { [TRADING_TX_REQUEST_KEY]?: TransactionContext },
-  ): Promise<RecipientDto | HandlerMutationResult<RecipientDto>> {
-    if (!this.declineQuoteRequestUseCase) {
-      throw new InternalServerErrorException(
-        'DeclineQuoteRequestUseCase is not configured.',
-      );
-    }
-
-    const tx = req?.[TRADING_TX_REQUEST_KEY];
-    const result = await this.declineQuoteRequestUseCase.execute({
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<HttpResult<RecipientDto, TradingCurrentStateDto>> {
+    const exec = await this.idempotencyService.executeHttpMutation({
       actor,
-      requestId: id,
-      expectedRecipientVersion: dto.expected_recipient_version,
-      declineReason: dto.decline_reason,
-      tx,
+      idempotencyKey,
+      action: 'decline',
+      objectType: 'QuoteRequest',
+      objectId: params.id,
+      payload: dto,
+      execute: async (tx) => {
+        const result = await this.quotationService.declineRequest({
+          actor,
+          requestId: params.id,
+          expectedRecipientVersion: dto.expected_recipient_version,
+          declineReason: dto.decline_reason,
+          tx,
+        });
+        return {
+          result: result.recipient,
+          currentState: result.currentState,
+        };
+      },
     });
 
-    if (tx) {
-      return {
-        data: result.recipient,
-        currentState: result.currentState,
-      };
-    }
-
-    return result.recipient;
+    return new HttpResult(exec.data, { operation: exec.operation });
   }
 
   @Post(':id/quote')
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(TradingMutationInterceptor)
-  @TradingMutation({
-    action: 'submit_quote',
-    objectType: 'QuoteRequest',
-    objectIdParam: 'id',
-    expectedVersionFields: [
-      'expected_recipient_version',
-      'expected_quote_version',
-    ],
-    allowNullableVersion: ['expected_quote_version'],
-    resolveHttpStatus: ({ body }) =>
-      body !== null &&
-      typeof body === 'object' &&
-      'expected_quote_version' in body &&
-      body.expected_quote_version === null
-        ? HttpStatus.CREATED
-        : HttpStatus.OK,
-  })
   @ApiOperation({
     summary:
       'Nghệ nhân gửi, sửa hoặc gửi lại báo giá cho yêu cầu được mời',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiIdempotencyKey()
   @ApiZodBody(SubmitQuoteDto)
   @ApiDataResponse(quoteMutationDtoResponseSchema, {
@@ -242,61 +187,56 @@ export class ArtisanQuoteRequestController {
   )
   async submitQuote(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Body() dto: SubmitQuoteDto,
-    @Req() req?: Request & { [TRADING_TX_REQUEST_KEY]?: TransactionContext },
-  ): Promise<QuoteMutationDto | HandlerMutationResult<QuoteMutationDto>> {
-    if (!this.submitQuoteUseCase) {
-      throw new InternalServerErrorException(
-        'SubmitQuoteUseCase is not configured.',
+    @IdempotencyKey() idempotencyKey: string,
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<HttpResult<QuoteMutationDto, TradingCurrentStateDto>> {
+    const exec = await this.idempotencyService.executeHttpMutation({
+      actor,
+      idempotencyKey,
+      action: 'submit_quote',
+      objectType: 'QuoteRequest',
+      objectId: params.id,
+      payload: dto,
+      execute: async (tx) => {
+        const result = await this.quotationService.submitQuote({
+          actor,
+          requestId: params.id,
+          expectedRecipientVersion: dto.expected_recipient_version,
+          expectedQuoteVersion: dto.expected_quote_version,
+          unitPrice: dto.unit_price,
+          maxQuantity: dto.max_quantity,
+          bidAcceptDeadline: dto.bid_accept_deadline,
+          committedDeliveryAt: dto.committed_delivery_at,
+          tx,
+        });
+        return {
+          result: result.result,
+          currentState: result.currentState,
+        };
+      },
+    });
+
+    if (res && !res.headersSent) {
+      res.status(
+        dto.expected_quote_version === null
+          ? HttpStatus.CREATED
+          : HttpStatus.OK,
       );
     }
 
-    const tx = req?.[TRADING_TX_REQUEST_KEY];
-    const result = await this.submitQuoteUseCase.execute({
-      actor,
-      requestId: id,
-      expectedRecipientVersion: dto.expected_recipient_version,
-      expectedQuoteVersion: dto.expected_quote_version,
-      unitPrice: dto.unit_price,
-      maxQuantity: dto.max_quantity,
-      bidAcceptDeadline: dto.bid_accept_deadline,
-      committedDeliveryAt: dto.committed_delivery_at,
-      tx,
-    });
-
-    if (tx) {
-      return {
-        data: result.result,
-        currentState: result.currentState,
-      };
-    }
-
-    return result.result;
+    return new HttpResult(exec.data, { operation: exec.operation });
   }
 
   @Post(':id/quote/withdraw')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(TradingMutationInterceptor)
-  @TradingMutation({
-    action: 'withdraw_quote',
-    objectType: 'QuoteRequest',
-    objectIdParam: 'id',
-    expectedVersionFields: [
-      'expected_recipient_version',
-      'expected_quote_version',
-    ],
-  })
   @ApiOperation({
     summary:
       'Nghệ nhân rút báo giá đã gửi khi yêu cầu chưa chốt và chưa hủy',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiIdempotencyKey()
   @ApiZodBody(WithdrawQuoteDto)
   @ApiDataResponse(quoteMutationDtoResponseSchema, {
@@ -320,61 +260,33 @@ export class ArtisanQuoteRequestController {
   )
   async withdrawQuote(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Body() dto: WithdrawQuoteDto,
-    @Req() req?: Request & { [TRADING_TX_REQUEST_KEY]?: TransactionContext },
-  ): Promise<QuoteMutationDto | HandlerMutationResult<QuoteMutationDto>> {
-    if (!this.withdrawQuoteUseCase) {
-      throw new InternalServerErrorException(
-        'WithdrawQuoteUseCase is not configured.',
-      );
-    }
-
-    const tx = req?.[TRADING_TX_REQUEST_KEY];
-    const result = await this.withdrawQuoteUseCase.execute({
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<HttpResult<QuoteMutationDto, TradingCurrentStateDto>> {
+    const exec = await this.idempotencyService.executeHttpMutation({
       actor,
-      requestId: id,
-      expectedRecipientVersion: dto.expected_recipient_version,
-      expectedQuoteVersion: dto.expected_quote_version,
-      withdrawReason: dto.withdraw_reason,
-      tx,
+      idempotencyKey,
+      action: 'withdraw_quote',
+      objectType: 'QuoteRequest',
+      objectId: params.id,
+      payload: dto,
+      execute: async (tx) => {
+        const result = await this.quotationService.withdrawQuote({
+          actor,
+          requestId: params.id,
+          expectedRecipientVersion: dto.expected_recipient_version,
+          expectedQuoteVersion: dto.expected_quote_version,
+          withdrawReason: dto.withdraw_reason,
+          tx,
+        });
+        return {
+          result: result.result,
+          currentState: result.currentState,
+        };
+      },
     });
 
-    if (tx) {
-      return {
-        data: result.result,
-        currentState: result.currentState,
-      };
-    }
-
-    return result.result;
+    return new HttpResult(exec.data, { operation: exec.operation });
   }
 }
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, ListArtisanQuoteRequestsQueryDto],
-  ArtisanQuoteRequestController.prototype,
-  'listQuoteRequests',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, DeclineQuoteRequestDto, Object],
-  ArtisanQuoteRequestController.prototype,
-  'declineQuoteRequest',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, SubmitQuoteDto, Object],
-  ArtisanQuoteRequestController.prototype,
-  'submitQuote',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, WithdrawQuoteDto, Object],
-  ArtisanQuoteRequestController.prototype,
-  'withdrawQuote',
-);

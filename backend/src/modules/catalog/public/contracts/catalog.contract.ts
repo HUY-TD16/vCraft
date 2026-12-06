@@ -1,17 +1,16 @@
 import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
-import type { Id, TrustedActor } from '../../../../common/application/types/contract-types';
+import type { Id } from '../../../../common/application/types/contract-types';
+import type {
+  AssertEligibleWorkshopsInput,
+  FindEligibleWorkshopIdsInput,
+  GetProductImageAccessInput,
+  ProductImageAccessDto,
+} from '../dtos/catalog.dto';
 
 export const CATALOG_CONTRACT = Symbol('CATALOG_CONTRACT');
 
 export interface ICatalogContract {
-  findEligibleWorkshopIds(input: { categoryId: Id }, tx: TransactionContext): Promise<Id[]>;
-  assertEligibleWorkshops(input: {
-    categoryId: Id;
-    workshopIds: readonly Id[];
-  }, tx: TransactionContext): Promise<void>;
-  getProductImageAccess(input: {
-    productId: Id;
-    imageId: Id;
-    actorOrNull: TrustedActor | null;
-  }, tx: TransactionContext): Promise<{ canRead: boolean }>;
+  findEligibleWorkshopIds(input: FindEligibleWorkshopIdsInput, tx: TransactionContext): Promise<Id[]>;
+  assertEligibleWorkshops(input: AssertEligibleWorkshopsInput, tx: TransactionContext): Promise<void>;
+  getProductImageAccess(input: GetProductImageAccessInput, tx: TransactionContext): Promise<ProductImageAccessDto>;
 }

@@ -1,108 +1,125 @@
-import { assertTradingActor } from '../../modules/trading/application/helpers/trading-actor.helper';
 import type {
   TransactionContext,
   TransactionRunner,
 } from '../../common/application/ports/transaction-runner';
 import type {
+  AuthenticatedActor,
   Id,
   TrustedActor,
 } from '../../common/application/types/contract-types';
+import type { OperationMetadata } from '../../common/application/types/operation-metadata';
 import type { ICatalogContract } from '../../modules/catalog/public/contracts/catalog.contract';
 import type { IWorkshopContract } from '../../modules/workshops/public/contracts/workshop.contract';
-import type {
-  IQuoteRequestRepository,
-  IRequestRecipientRepository,
-} from '../../modules/trading/application/ports/repositories/trading-repositories.port';
 import {
-  ConcurrencyConflictError,
   EntityId,
   InvalidTradingInputError,
   NoEligibleWorkshopError,
-  QuoteRequest,
-  QuoteRequestNotFoundError,
   TRADING_INVARIANTS,
-  TradingDomainError,
-  TradingPermissionDeniedError,
-} from '../../modules/trading/domain';
+  Version,
+  assertTradingActor,
+  type BuyerRequestDto,
+  type ITradingContract,
+  type SendRequestContractResult,
+  type TradingCurrentStateDto,
+} from '../../modules/trading/public';
 
 export interface SendQuoteRequestInput {
-  readonly actor: TrustedActor;
+  readonly actor: TrustedActor | AuthenticatedActor;
   readonly requestId?: Id;
   readonly id?: Id;
   readonly expectedRequestVersion?: number;
   readonly expected_request_version?: number;
+  readonly idempotencyKey?: string;
+  readonly idempotencyPayload?: unknown;
   readonly now?: Date;
   readonly tx?: TransactionContext;
 }
 
+export interface SendRequestWorkflowResult extends SendRequestContractResult {
+  readonly operation?: OperationMetadata<TradingCurrentStateDto>;
+}
+
+/**
+ * Cross-module workflow coordinating `Trading` (`ITradingContract`), `Catalog`
+ * (`ICatalogContract`), and `Workshops` (`IWorkshopContract`) for sending a
+ * QuoteRequest (`UC-15`, `BR-12`, `BR-13`, `docs/contracts/backend.md`).
+ *
+ * Enforces deterministic locking order:
+ * `Catalog.findEligibleWorkshopIds` -> `Workshop.lockAndAssertActive` (ascending)
+ * -> `Trading.commitSendRequest` (locks `QuoteRequest` -> `Catalog.assertEligibleWorkshops` -> persists).
+ */
 export class SendRequestWorkflow {
   constructor(
     private readonly txRunner: TransactionRunner,
-    private readonly quoteRequestRepo: IQuoteRequestRepository,
-    private readonly recipientRepo: IRequestRecipientRepository,
+    private readonly tradingContract: ITradingContract,
     private readonly catalogContract?: ICatalogContract,
     private readonly workshopContract?: IWorkshopContract,
   ) {}
 
-  async execute(input: SendQuoteRequestInput): Promise<QuoteRequest> {
+  async execute(
+    input: SendQuoteRequestInput,
+  ): Promise<SendRequestWorkflowResult> {
     assertTradingActor(input.actor, {
       expectedRole: 'buyer',
       tempPasswordMessage: 'Temporary password session cannot send quote requests.',
       roleDeniedMessage: 'Only buyers can send quote requests.',
     });
 
-    const requestId = input.requestId ?? input.id;
-    if (!requestId) {
+    const rawRequestId = input.requestId ?? input.id;
+    if (!rawRequestId) {
       throw new InvalidTradingInputError('requestId is required.', {
         field: 'requestId',
       });
     }
+    const requestId = EntityId.of(rawRequestId, 'id').value;
 
-    const expectedVersion =
+    const rawExpectedVersion =
       input.expectedRequestVersion ?? input.expected_request_version;
-    if (expectedVersion === undefined || expectedVersion === null) {
+    if (rawExpectedVersion === undefined || rawExpectedVersion === null) {
       throw new InvalidTradingInputError(
         'expected_request_version is required for sending a quote request.',
         { field: 'expected_request_version' },
       );
     }
+    const expectedVersion = Version.of(
+      rawExpectedVersion,
+      'expected_request_version',
+    ).value;
 
-    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
-      throw new InvalidTradingInputError(
-        'expected_request_version must be a positive integer.',
-        { field: 'expected_request_version' },
+    if (!this.catalogContract) {
+      throw new Error('Catalog contract is required for send-request workflow.');
+    }
+    if (!this.workshopContract) {
+      throw new Error('Workshop contract is required for send-request workflow.');
+    }
+    if (
+      !this.tradingContract.prepareSendRequest ||
+      !this.tradingContract.commitSendRequest
+    ) {
+      throw new Error(
+        'ITradingContract must implement prepareSendRequest and commitSendRequest.',
       );
     }
 
-    const runWithTx = async (tx: TransactionContext): Promise<QuoteRequest> => {
-      // Step 1: Read draft snapshot. Call catalogContract.findEligibleWorkshopIds({ categoryId: draft.category_id }, tx).
-      // If empty [], throw NoEligibleWorkshopError (code NO_ELIGIBLE_WORKSHOP, status 422). Keep draft untouched.
-      const draft = await this.quoteRequestRepo.findById(requestId, tx);
-      if (!draft) {
-        throw new QuoteRequestNotFoundError(
-          `QuoteRequest ${requestId} was not found.`,
-          { entity: 'QuoteRequest', id: requestId },
-        );
-      }
+    const catalogContract = this.catalogContract;
+    const workshopContract = this.workshopContract;
+    const tradingContract = this.tradingContract;
 
-      draft.assertOwner(input.actor.accountId);
+    const runWithTx = async (
+      tx: TransactionContext,
+    ): Promise<SendRequestContractResult> => {
+      const { categoryId } = await tradingContract.prepareSendRequest!(
+        {
+          actor: input.actor,
+          requestId,
+          expectedRequestVersion: expectedVersion,
+          now: input.now,
+        },
+        tx,
+      );
 
-      if (!draft.category_id) {
-        throw new InvalidTradingInputError(
-          'category_id is required before sending a QuoteRequest.',
-          { field: 'category_id' },
-        );
-      }
-
-      if (!this.catalogContract) {
-        throw new Error('Catalog contract is required for send-request workflow.');
-      }
-      if (!this.workshopContract) {
-        throw new Error('Workshop contract is required for send-request workflow.');
-      }
-
-      const eligibleWorkshopIds = await this.catalogContract.findEligibleWorkshopIds(
-        { categoryId: draft.category_id },
+      const eligibleWorkshopIds = await catalogContract.findEligibleWorkshopIds(
+        { categoryId },
         tx,
       );
 
@@ -116,84 +133,66 @@ export class SendRequestWorkflow {
         );
       }
 
-      // Step 2: Sort workshop IDs ascending (EntityId.sortAscending). Call workshopContract.lockAndAssertActive(sortedIds, tx).
       const sortedWorkshopIds = EntityId.sortAscending(
         Array.from(new Set(eligibleWorkshopIds)),
       );
-      await this.workshopContract.lockAndAssertActive(sortedWorkshopIds, tx);
+      await workshopContract.lockAndAssertActive(sortedWorkshopIds, tx);
 
-      // Step 3: Call quoteRequestRepo.lockById(requestId, tx).
-      const lockedRequest = await this.quoteRequestRepo.lockById(requestId, tx);
-      if (!lockedRequest) {
-        throw new QuoteRequestNotFoundError(
-          `QuoteRequest ${requestId} was not found.`,
-          { entity: 'QuoteRequest', id: requestId },
-        );
-      }
-
-      lockedRequest.assertOwner(input.actor.accountId);
-
-      if (!lockedRequest.category_id) {
-        throw new InvalidTradingInputError(
-          'category_id is required before sending a QuoteRequest.',
-          { field: 'category_id' },
-        );
-      }
-
-      if (lockedRequest.category_id !== draft.category_id) {
-        throw new ConcurrencyConflictError(
-          'QuoteRequest category_id changed concurrently while acquiring locks.',
-          {
-            invariant: TRADING_INVARIANTS.INV_05_CONCURRENCY_AND_IDEMPOTENCY,
-            entity: 'QuoteRequest',
-          },
-        );
-      }
-
-      // Step 4: Call catalogContract.assertEligibleWorkshops({ categoryId: locked.category_id!, workshopIds: sortedIds }, tx).
-      await this.catalogContract.assertEligibleWorkshops(
+      return tradingContract.commitSendRequest!(
         {
-          categoryId: lockedRequest.category_id,
-          workshopIds: sortedWorkshopIds,
-        },
-        tx,
-      );
-
-      // Step 5: Call domain entity locked.sendToArtisans({ buyerId, expectedVersion, eligibleWorkshopIds: sortedIds, now }).
-      // Update quoteRequest in repo with new status, version, and statusLog ('sent').
-      // Create RequestRecipient records in requestRecipientRepo for each workshop (response_status: 'pending', sent_at: now).
-      const now = input.now ?? new Date();
-      const { request: updated, statusLog, recipientWorkshopIds } =
-        lockedRequest.sendToArtisans({
-          buyerId: input.actor.accountId,
-          expectedVersion,
+          actor: input.actor,
+          requestId,
+          expectedRequestVersion: expectedVersion,
+          expectedCategoryId: categoryId,
           eligibleWorkshopIds: sortedWorkshopIds,
-          now,
-        });
-
-      const saved = await this.quoteRequestRepo.update(
-        {
-          request: updated,
-          expectedVersion,
-          statusLogs: [statusLog],
+          now: input.now,
+          assertEligibleWorkshops: (catId, wsIds, innerTx) =>
+            catalogContract.assertEligibleWorkshops(
+              { categoryId: catId, workshopIds: wsIds },
+              innerTx,
+            ),
         },
         tx,
       );
-
-      await this.recipientRepo.createMany(
-        recipientWorkshopIds.map((workshopId) => ({
-          request_id: updated.id,
-          workshop_id: workshopId,
-          sent_at: now,
-        })),
-        tx,
-      );
-
-      return saved;
     };
 
     if (input.tx) {
       return runWithTx(input.tx);
+    }
+
+    if (input.idempotencyKey !== undefined) {
+      if (!tradingContract.executeIdempotent) {
+        throw new Error(
+          'ITradingContract must implement executeIdempotent for idempotent send-request execution.',
+        );
+      }
+      const exec = await tradingContract.executeIdempotent<BuyerRequestDto>({
+        actor: input.actor,
+        idempotencyKey: input.idempotencyKey,
+        action: 'send_request',
+        objectType: 'QuoteRequest',
+        objectId: requestId,
+        payload: input.idempotencyPayload ?? {
+          expected_request_version: expectedVersion,
+        },
+        now: input.now,
+        execute: async (tx) => {
+          const committed = await runWithTx(tx);
+          return {
+            result: committed.request,
+            currentState: committed.currentState,
+          };
+        },
+      });
+      return {
+        id: exec.data.id,
+        status: exec.data.status,
+        version: exec.data.version,
+        cancelled_at: exec.data.cancelled_at,
+        request: exec.data,
+        currentState: exec.currentState,
+        operation: exec.operation,
+      };
     }
 
     return this.txRunner.run((tx) => runWithTx(tx));

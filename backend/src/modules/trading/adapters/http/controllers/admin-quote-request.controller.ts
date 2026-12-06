@@ -6,17 +6,11 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
-  InternalServerErrorException,
-  Optional,
   Param,
   Post,
   Query,
-  Req,
-  UseInterceptors,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import type { TransactionContext } from '../../../../../common/application/ports/transaction-runner';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor } from '../../../../../common/security/guards/authenticated-request';
@@ -29,50 +23,38 @@ import {
   ApiZodParameters,
 } from '../../../../../common/http/swagger/api-contract.decorators';
 import {
+  buyerRequestDtoResponseSchema,
   buyerRequestSummaryResponseSchema,
-  ListAdminQuoteRequestsQueryDto,
-} from '../dtos/list-admin-quote-requests.dto';
-import { buyerRequestDtoResponseSchema } from '../dtos/create-draft-quote-request.dto';
-import {
   CancelQuoteRequestByAdminDto,
   cancelQuoteRequestByAdminOperationResponseSchema,
-} from '../dtos/cancel-quote-request-by-admin.dto';
-import {
   ConfirmDeliveryByAdminDto,
   confirmDeliveryByAdminOperationResponseSchema,
-} from '../dtos/confirm-delivery-by-admin.dto';
-import { ListAdminQuoteRequestsUseCase } from '../../../application/use-cases/requests/list-admin-quote-requests.use-case';
-import { CancelQuoteRequestByAdminUseCase } from '../../../application/use-cases/requests/cancel-quote-request-by-admin.use-case';
-import { ConfirmDeliveryByAdminUseCase } from '../../../application/use-cases/fulfillment/confirm-delivery-by-admin.use-case';
+  EntityIdParamDto,
+  ListAdminQuoteRequestsQueryDto,
+} from '../dtos';
 import {
-  TradingMutation,
-  TRADING_TX_REQUEST_KEY,
-} from '../decorators/trading-mutation.decorator';
-import {
-  TradingMutationInterceptor,
-  type HandlerMutationResult,
-} from '../interceptors/trading-mutation.interceptor';
+  FulfillmentService,
+  QuoteRequestService,
+  TradingIdempotencyService,
+} from '../../../application/services';
+import { IdempotencyKey } from '../decorators/trading-mutation.decorator';
 import type {
   AdminRequestDto,
   BuyerRequestSummaryDto,
+  TradingCurrentStateDto,
 } from '../../../application/dtos/trading-persistence.dtos';
-
-type RequestWithTradingTx = Request & {
-  [TRADING_TX_REQUEST_KEY]?: TransactionContext;
-};
 
 @ApiTags('trading')
 @Controller('admin/quote-requests')
 @Roles('admin')
 export class AdminQuoteRequestController {
   constructor(
-    private readonly listAdminQuoteRequestsUseCase: ListAdminQuoteRequestsUseCase,
-    @Optional()
-    @Inject(CancelQuoteRequestByAdminUseCase)
-    private readonly cancelQuoteRequestByAdminUseCase?: CancelQuoteRequestByAdminUseCase,
-    @Optional()
-    @Inject(ConfirmDeliveryByAdminUseCase)
-    private readonly confirmDeliveryByAdminUseCase?: ConfirmDeliveryByAdminUseCase,
+    @Inject(QuoteRequestService)
+    private readonly quoteRequestService: QuoteRequestService,
+    @Inject(FulfillmentService)
+    private readonly fulfillmentService: FulfillmentService,
+    @Inject(TradingIdempotencyService)
+    private readonly idempotencyService: TradingIdempotencyService,
   ) {}
 
   @Get()
@@ -95,35 +77,21 @@ export class AdminQuoteRequestController {
     @CurrentActor() actor: AuthenticatedActor,
     @Query() query: ListAdminQuoteRequestsQueryDto,
   ): Promise<HttpResult<readonly BuyerRequestSummaryDto[]>> {
-    const result = await this.listAdminQuoteRequestsUseCase.execute({
+    const page = await this.quoteRequestService.listForAdmin({
       actor,
       query,
     });
-    return HttpResult.paginated(result.items, result.total, {
-      page: query.page,
-      limit: query.limit,
-    });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Post(':id/cancel-by-admin')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(TradingMutationInterceptor)
-  @TradingMutation({
-    action: 'cancel_request_by_admin',
-    objectType: 'QuoteRequest',
-    objectIdParam: 'id',
-    expectedVersionField: 'expected_request_version',
-  })
   @ApiOperation({
     summary:
       'Admin hủy yêu cầu báo giá sau khi chốt do sự cố bất khả kháng (UC-27, BR-21, BR-22, BR-26, BR-27)',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiIdempotencyKey()
   @ApiZodBody(CancelQuoteRequestByAdminDto)
   @ApiDataResponse(buyerRequestDtoResponseSchema, {
@@ -147,55 +115,44 @@ export class AdminQuoteRequestController {
   )
   async cancelQuoteRequestByAdmin(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Body() dto: CancelQuoteRequestByAdminDto,
-    @Req() req?: RequestWithTradingTx,
-  ): Promise<AdminRequestDto | HandlerMutationResult<AdminRequestDto>> {
-    if (!this.cancelQuoteRequestByAdminUseCase) {
-      throw new InternalServerErrorException(
-        'CancelQuoteRequestByAdminUseCase is not configured.',
-      );
-    }
-
-    const tx = req?.[TRADING_TX_REQUEST_KEY];
-    const result = await this.cancelQuoteRequestByAdminUseCase.execute({
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<HttpResult<AdminRequestDto, TradingCurrentStateDto>> {
+    const exec = await this.idempotencyService.executeHttpMutation({
       actor,
-      requestId: id,
-      expectedRequestVersion: dto.expected_request_version,
-      cancelReason: dto.cancel_reason,
-      goodsHandlingNote: dto.goods_handling_note,
-      tx,
+      idempotencyKey,
+      action: 'cancel_request_by_admin',
+      objectType: 'QuoteRequest',
+      objectId: params.id,
+      payload: dto,
+      execute: async (tx) => {
+        const result = await this.quoteRequestService.cancelByAdmin({
+          actor,
+          requestId: params.id,
+          expectedRequestVersion: dto.expected_request_version,
+          cancelReason: dto.cancel_reason,
+          goodsHandlingNote: dto.goods_handling_note,
+          tx,
+        });
+        return {
+          result: result.request,
+          currentState: result.currentState,
+        };
+      },
     });
 
-    if (tx) {
-      return {
-        data: result.request,
-        currentState: result.currentState,
-      };
-    }
-
-    return result.request;
+    return new HttpResult(exec.data, { operation: exec.operation });
   }
 
   @Post(':id/confirm-delivery-by-admin')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(TradingMutationInterceptor)
-  @TradingMutation({
-    action: 'confirm_delivery_by_admin',
-    objectType: 'QuoteRequest',
-    objectIdParam: 'id',
-    expectedVersionField: 'expected_request_version',
-  })
   @ApiOperation({
     summary:
       'Admin xác nhận nhận đủ hàng thay cho Buyer trong trường hợp ngoại lệ có căn cứ (UC-26, BR-25, BR-26, BR-27)',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiIdempotencyKey()
   @ApiZodBody(ConfirmDeliveryByAdminDto)
   @ApiDataResponse(buyerRequestDtoResponseSchema, {
@@ -219,54 +176,33 @@ export class AdminQuoteRequestController {
   )
   async confirmDeliveryByAdmin(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Body() dto: ConfirmDeliveryByAdminDto,
-    @Req() req?: RequestWithTradingTx,
-  ): Promise<AdminRequestDto | HandlerMutationResult<AdminRequestDto>> {
-    if (!this.confirmDeliveryByAdminUseCase) {
-      throw new InternalServerErrorException(
-        'ConfirmDeliveryByAdminUseCase is not configured.',
-      );
-    }
-
-    const tx = req?.[TRADING_TX_REQUEST_KEY];
-    const result = await this.confirmDeliveryByAdminUseCase.execute({
+    @IdempotencyKey() idempotencyKey: string,
+  ): Promise<HttpResult<AdminRequestDto, TradingCurrentStateDto>> {
+    const exec = await this.idempotencyService.executeHttpMutation({
       actor,
-      requestId: id,
-      expectedRequestVersion: dto.expected_request_version,
-      reason: dto.reason,
-      evidence: dto.evidence,
-      tx,
+      idempotencyKey,
+      action: 'confirm_delivery_by_admin',
+      objectType: 'QuoteRequest',
+      objectId: params.id,
+      payload: dto,
+      execute: async (tx) => {
+        const result = await this.fulfillmentService.confirmDeliveryByAdmin({
+          actor,
+          requestId: params.id,
+          expectedRequestVersion: dto.expected_request_version,
+          reason: dto.reason,
+          evidence: dto.evidence,
+          tx,
+        });
+        return {
+          result: result.request,
+          currentState: result.currentState,
+        };
+      },
     });
 
-    if (tx) {
-      return {
-        data: result.request,
-        currentState: result.currentState,
-      };
-    }
-
-    return result.request;
+    return new HttpResult(exec.data, { operation: exec.operation });
   }
 }
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, ListAdminQuoteRequestsQueryDto],
-  AdminQuoteRequestController.prototype,
-  'listQuoteRequests',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, CancelQuoteRequestByAdminDto, Object],
-  AdminQuoteRequestController.prototype,
-  'cancelQuoteRequestByAdmin',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, ConfirmDeliveryByAdminDto, Object],
-  AdminQuoteRequestController.prototype,
-  'confirmDeliveryByAdmin',
-);

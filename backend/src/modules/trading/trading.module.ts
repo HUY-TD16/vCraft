@@ -14,16 +14,8 @@ import { ArtisanAllocationController } from './adapters/http/controllers/artisan
 import { ArtisanQuoteRequestController } from './adapters/http/controllers/artisan-quote-request.controller';
 import { BuyerQuoteRequestController } from './adapters/http/controllers/buyer-quote-request.controller';
 import { QuoteRequestController } from './adapters/http/controllers/quote-request.controller';
-import {
-  TRADING_CORE_EXPORTS,
-  TRADING_CORE_PROVIDERS,
-  TRADING_FULFILLMENT_EXPORTS,
-  TRADING_FULFILLMENT_PROVIDERS,
-  TRADING_QUOTATION_EXPORTS,
-  TRADING_QUOTATION_PROVIDERS,
-  TRADING_REQUEST_EXPORTS,
-  TRADING_REQUEST_PROVIDERS,
-} from './providers';
+import { TradingAcceptanceService } from './application/services/trading-acceptance.service';
+import { TRADING_CORE_PROVIDERS } from './providers';
 import {
   TRADING_CONTRACT,
   type ITradingContract,
@@ -39,19 +31,9 @@ const defaultControllers = [
   AllocationController,
 ];
 
-const defaultProviders: Provider[] = [
-  ...TRADING_CORE_PROVIDERS,
-  ...TRADING_REQUEST_PROVIDERS,
-  ...TRADING_QUOTATION_PROVIDERS,
-  ...TRADING_FULFILLMENT_PROVIDERS,
-];
+const defaultProviders: Provider[] = [...TRADING_CORE_PROVIDERS];
 
-const defaultExports = [
-  ...TRADING_REQUEST_EXPORTS,
-  ...TRADING_QUOTATION_EXPORTS,
-  ...TRADING_FULFILLMENT_EXPORTS,
-  ...TRADING_CORE_EXPORTS,
-];
+const defaultExports = [TRADING_CONTRACT, TradingAcceptanceService];
 
 @Module({
   imports: [AppConfigModule, DatabaseModule],
@@ -104,7 +86,7 @@ export class TradingModule {
         { provide: TRADING_CONTRACT, useExisting: implementation },
       ],
       exports: Array.from(
-        new Set([TRADING_CONTRACT, implementation, ...defaultExports]),
+        new Set([TRADING_CONTRACT, implementation, TradingAcceptanceService]),
       ),
     };
   }

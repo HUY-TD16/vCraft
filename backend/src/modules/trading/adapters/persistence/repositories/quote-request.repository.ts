@@ -25,6 +25,8 @@ import {
   TradingPermissionDeniedError,
 } from '../../../domain';
 import type { QuoteDto } from '../../../application/dtos/trading-persistence.dtos';
+import { normalizeQuoteRequestStatusFilter } from '../../../application/helpers/trading-query-filter.helper';
+import { QuoteRequestMapper as QuoteRequestDtoMapper } from '../../../application/mappers/quote-request.mapper';
 import { AllocationMapper } from '../mappers/allocation.mapper';
 import { ContactEditHistoryMapper } from '../mappers/contact-edit-history.mapper';
 import { QuoteMapper } from '../mappers/quote.mapper';
@@ -429,52 +431,30 @@ export class PrismaQuoteRequestRepository implements IQuoteRequestRepository {
     status?: string | readonly string[],
     cancelled?: boolean,
   ): Prisma.QuoteRequestWhereInput {
-    const hasExplicitCancelled = typeof cancelled === 'boolean';
+    const normalized = normalizeQuoteRequestStatusFilter(status, cancelled);
+    const hasExplicitCancelled = typeof normalized.cancelled === 'boolean';
     const explicitCancelledAt = hasExplicitCancelled
-      ? cancelled
+      ? normalized.cancelled
         ? { not: null }
         : null
       : undefined;
-
     const cancelledClause =
       explicitCancelledAt !== undefined ? explicitCancelledAt : null;
 
-    if (status === 'cancelled') {
-      return { cancelled_at: { not: null } };
-    }
-    if (Array.isArray(status)) {
+    if (normalized.statuses && normalized.statuses.length > 0) {
       return {
-        status: { in: [...status] as RequestStatus[] },
+        status:
+          normalized.statuses.length === 1
+            ? normalized.statuses[0]
+            : { in: [...normalized.statuses] },
         cancelled_at: cancelledClause,
       };
     }
-    if (status === 'draft' || status === 'draft_request') {
-      return { status: 'draft_request', cancelled_at: cancelledClause };
-    }
-    if (status === 'bidding') {
-      return {
-        status: { in: ['sent_to_artisans', 'artisans_bidding'] },
-        cancelled_at: cancelledClause,
-      };
-    }
-    if (status === 'sent_to_artisans') {
-      return { status: 'sent_to_artisans', cancelled_at: cancelledClause };
-    }
-    if (status === 'artisans_bidding') {
-      return { status: 'artisans_bidding', cancelled_at: cancelledClause };
-    }
-    if (status === 'accepted' || status === 'buyer_accepted') {
-      return { status: 'buyer_accepted', cancelled_at: cancelledClause };
-    }
-    if (status === 'in_production') {
-      return { status: 'in_production', cancelled_at: cancelledClause };
-    }
-    if (status === 'delivered') {
-      return { status: 'delivered', cancelled_at: cancelledClause };
-    }
+
     if (hasExplicitCancelled) {
       return { cancelled_at: explicitCancelledAt };
     }
+
     return {};
   }
 
@@ -584,7 +564,7 @@ export class PrismaQuoteRequestRepository implements IQuoteRequestRepository {
       const entity = QuoteRequestMapper.toDomain(row);
       const categoryDto = toCategoryRefDto(row.category);
 
-      return QuoteRequestMapper.toSummaryDto(entity, {
+      return QuoteRequestDtoMapper.toSummaryDto(entity, {
         category: categoryDto,
         now,
         quotes: row.quotes,
@@ -672,7 +652,7 @@ export class PrismaQuoteRequestRepository implements IQuoteRequestRepository {
       const entity = QuoteRequestMapper.toDomain(row);
       const categoryDto = toCategoryRefDto(row.category);
 
-      return QuoteRequestMapper.toSummaryDto(entity, {
+      return QuoteRequestDtoMapper.toSummaryDto(entity, {
         category: categoryDto,
         now,
         quotes: row.quotes,
@@ -696,7 +676,10 @@ export class PrismaQuoteRequestRepository implements IQuoteRequestRepository {
     );
     const now = input.now ?? new Date();
 
-    const statusConditions = this.buildStatusConditions(input.status);
+    const statusConditions = this.buildStatusConditions(
+      input.status,
+      input.cancelled,
+    );
     const searchConditions = this.buildSearchConditions(input.search);
 
     const recipientWhere: Prisma.RequestRecipientWhereInput = {
@@ -792,7 +775,7 @@ export class PrismaQuoteRequestRepository implements IQuoteRequestRepository {
         ? bigintToId(allocationRow.id, 'allocation.id')
         : null;
 
-      return QuoteRequestMapper.toInvitedRequestDto(entity, {
+      return QuoteRequestDtoMapper.toInvitedRequestDto(entity, {
         category: categoryDto,
         now,
         ownRecipient: ownRecipientDto,

@@ -9,6 +9,7 @@ import {
   EntityId,
   InvalidTradingInputError,
   UnitPrice,
+  parseTradingInstant,
 } from '../../../domain';
 
 export function bigintToId(value: bigint, fieldName: string = 'id'): Id {
@@ -125,24 +126,9 @@ export function parseInstantOrDate(
   value: unknown,
   fieldName: string = 'timestamp',
 ): Date {
-  if (value instanceof Date) {
-    if (Number.isNaN(value.getTime())) {
-      throw new InvalidTradingInputError(`${fieldName} is an invalid Date.`, {
-        field: fieldName,
-      });
-    }
-    return new Date(value.getTime());
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed;
-    }
-  }
-  throw new InvalidTradingInputError(
-    `${fieldName} must be a valid ISO 8601 UTC string or Date.`,
-    { field: fieldName },
-  );
+  return parseTradingInstant(value, fieldName, {
+    missingMessage: `${fieldName} must be a valid ISO 8601 UTC string or Date.`,
+  });
 }
 
 export function assertEnumValue<const T extends readonly string[]>(

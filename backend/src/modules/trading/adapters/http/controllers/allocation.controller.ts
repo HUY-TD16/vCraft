@@ -1,14 +1,5 @@
-import {
-  Controller,
-  Get,
-  Header,
-  Inject,
-  InternalServerErrorException,
-  Optional,
-  Param,
-  Query,
-} from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Header, Inject, Param, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   Roles,
   SessionLevels,
@@ -21,18 +12,15 @@ import {
   ApiProblemResponses,
   ApiZodParameters,
 } from '../../../../../common/http/swagger/api-contract.decorators';
-import { allocationDetailDtoResponseSchema } from '../dtos/get-allocation-detail.dto';
-import {
-  allocationEventDtoResponseSchema,
-  GetAllocationHistoryQueryDto,
-} from '../dtos/get-allocation-history.dto';
 import {
   allocationBatchDtoResponseSchema,
+  allocationDetailDtoResponseSchema,
+  allocationEventDtoResponseSchema,
+  EntityIdParamDto,
   GetAllocationBatchesQueryDto,
-} from '../dtos/get-allocation-batches.dto';
-import { GetAllocationByIdUseCase } from '../../../application/use-cases/fulfillment/get-allocation-by-id.use-case';
-import { GetAllocationHistoryUseCase } from '../../../application/use-cases/fulfillment/get-allocation-history.use-case';
-import { GetAllocationBatchesUseCase } from '../../../application/use-cases/fulfillment/get-allocation-batches.use-case';
+  GetAllocationHistoryQueryDto,
+} from '../dtos';
+import { FulfillmentService } from '../../../application/services';
 import type {
   AllocationBatchDto,
   AllocationDetailDto,
@@ -45,15 +33,8 @@ import type {
 @SessionLevels('normal')
 export class AllocationController {
   constructor(
-    @Optional()
-    @Inject(GetAllocationByIdUseCase)
-    private readonly getAllocationByIdUseCase?: GetAllocationByIdUseCase,
-    @Optional()
-    @Inject(GetAllocationHistoryUseCase)
-    private readonly getAllocationHistoryUseCase?: GetAllocationHistoryUseCase,
-    @Optional()
-    @Inject(GetAllocationBatchesUseCase)
-    private readonly getAllocationBatchesUseCase?: GetAllocationBatchesUseCase,
+    @Inject(FulfillmentService)
+    private readonly fulfillmentService: FulfillmentService,
   ) {}
 
   @Get(':id')
@@ -62,11 +43,7 @@ export class AllocationController {
     summary:
       'Lấy chi tiết phần việc sản xuất cụ thể (UC-23, BR-04); mở khóa thông tin liên hệ và địa chỉ giao hàng cho hộ sở hữu phần việc',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiDataResponse(allocationDetailDtoResponseSchema)
   @ApiProblemResponses(
     'INVALID_INPUT',
@@ -80,16 +57,11 @@ export class AllocationController {
   )
   async getAllocationById(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
   ): Promise<AllocationDetailDto> {
-    if (!this.getAllocationByIdUseCase) {
-      throw new InternalServerErrorException(
-        'GetAllocationByIdUseCase is not configured.',
-      );
-    }
-    return this.getAllocationByIdUseCase.execute({
+    return this.fulfillmentService.getAllocationById({
       actor,
-      id,
+      id: params.id,
     });
   }
 
@@ -101,11 +73,7 @@ export class AllocationController {
     summary:
       'Lấy lịch sử tiến độ và chuyển trạng thái phần việc sản xuất (UC-23, BR-26)',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(GetAllocationHistoryQueryDto)
   @ApiDataResponse(allocationEventDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -120,19 +88,15 @@ export class AllocationController {
   )
   async getAllocationHistory(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: GetAllocationHistoryQueryDto,
   ): Promise<HttpResult<readonly AllocationEventDto[]>> {
-    if (!this.getAllocationHistoryUseCase) {
-      throw new InternalServerErrorException(
-        'GetAllocationHistoryUseCase is not configured.',
-      );
-    }
-    return this.getAllocationHistoryUseCase.execute({
+    const page = await this.fulfillmentService.getAllocationHistory({
       actor,
-      id,
+      id: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 
   @Get(':id/batches')
@@ -143,11 +107,7 @@ export class AllocationController {
     summary:
       'Lấy danh sách lô sản xuất (Batch) và số lượng đã liên kết vào phần việc phục vụ truy xuất nguồn gốc (UC-23, BR-24)',
   })
-  @ApiParam({
-    name: 'id',
-    required: true,
-    schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
-  })
+  @ApiZodParameters(EntityIdParamDto, 'path')
   @ApiZodParameters(GetAllocationBatchesQueryDto)
   @ApiDataResponse(allocationBatchDtoResponseSchema, { paginated: true })
   @ApiProblemResponses(
@@ -162,39 +122,14 @@ export class AllocationController {
   )
   async getAllocationBatches(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: EntityIdParamDto,
     @Query() query: GetAllocationBatchesQueryDto,
   ): Promise<HttpResult<readonly AllocationBatchDto[]>> {
-    if (!this.getAllocationBatchesUseCase) {
-      throw new InternalServerErrorException(
-        'GetAllocationBatchesUseCase is not configured.',
-      );
-    }
-    return this.getAllocationBatchesUseCase.execute({
+    const page = await this.fulfillmentService.getAllocationBatches({
       actor,
-      id,
+      id: params.id,
       query,
     });
+    return new HttpResult(page.data, { pagination: page.pagination });
   }
 }
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String],
-  AllocationController.prototype,
-  'getAllocationById',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, GetAllocationHistoryQueryDto],
-  AllocationController.prototype,
-  'getAllocationHistory',
-);
-
-Reflect.defineMetadata(
-  'design:paramtypes',
-  [Object, String, GetAllocationBatchesQueryDto],
-  AllocationController.prototype,
-  'getAllocationBatches',
-);
