@@ -49,7 +49,7 @@ storage/
 media/
 !backend/src/modules/media/
 !backend/tests/unit/modules/media/
-data/
+
 
 # Temporary / Cache
 .turbo
