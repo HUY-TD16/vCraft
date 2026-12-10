@@ -64,7 +64,7 @@ export class PublicCatalogController {
 
   @Get('products')
   @ApiOperation({ summary: 'Danh sách sản phẩm đã công bố' })
-  @ApiDataResponse(productListItemSchema, { paginated: true, openApiSchema: productListItemSchema })
+  @ApiDataResponse(productListItemSchema, { paginated: true })
   @ApiProblemResponses('INVALID_INPUT')
   products(@Query() query: PublicProductQueryDto) {
     return this.listProducts.execute({ categoryId: query.category_id, workshopId: query.workshop_id, page: query.page, limit: query.limit });

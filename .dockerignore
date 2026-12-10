@@ -16,4 +16,6 @@ backend/src/generated/prisma
 **/storage
 !backend/src/infrastructure/storage/
 !backend/src/infrastructure/storage/**
+!backend/src/modules/media/adapters/storage/
+!backend/src/modules/media/adapters/storage/**
 **/*.tsbuildinfo

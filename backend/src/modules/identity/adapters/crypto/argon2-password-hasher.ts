@@ -4,9 +4,9 @@ import type { IPasswordHasher } from '../../application/ports/password-hasher.po
 
 @Injectable()
 export class Argon2PasswordHasher implements IPasswordHasher {
-  private readonly options: argon2.Options;
+  private readonly options: argon2.HashOptions;
 
-  constructor(@Optional() options?: Partial<argon2.Options>) {
+  constructor(@Optional() options?: Partial<argon2.HashOptions>) {
     this.options = {
       type: argon2.argon2id,
       memoryCost: 19 * 1024,

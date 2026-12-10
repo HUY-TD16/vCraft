@@ -1,8 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { MetadataScanner, ModulesContainer, Reflector } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import type { OpenAPIObject } from '@nestjs/swagger';
-import type { ReferenceObject, SchemaObject } from '@nestjs/swagger/dist/interfaces/open-api-spec.interface';
+import type { OpenAPIObject, ReferenceObject, SchemaObject } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AppConfig } from '../../config/app-config';
 import { ACCESS_POLICY, SESSION_LEVELS, type AccessPolicy, type SessionLevel } from '../../security/decorators/access-policy';
