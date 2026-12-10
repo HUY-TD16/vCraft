@@ -1,0 +1,75 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AuthContext,
+  type AuthContextValue,
+  type AuthUser,
+} from '../../src/app/providers/AuthProvider';
+import { appRoutes } from '../../src/app/router';
+
+function renderAppAt(path: string, user: AuthUser | null = null): string {
+  const queryClient = new QueryClient();
+  const authValue: AuthContextValue = {
+    user,
+    isLoading: false,
+    refreshSession: vi.fn().mockResolvedValue(user),
+    setAuthenticatedUser: vi.fn().mockResolvedValue(undefined),
+    clearSession: vi.fn().mockResolvedValue(undefined),
+    logout: vi.fn().mockResolvedValue(undefined),
+  };
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
+
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(
+        AuthContext.Provider,
+        { value: authValue },
+        createElement(RouterProvider, { router }),
+      ),
+    ),
+  );
+}
+
+const makeUser = (role: AuthUser['role']): AuthUser => ({
+  id: '1',
+  username: `${role}_demo`,
+  display_name: role,
+  role,
+  workshop_id: role === 'artisan' ? '301' : null,
+  session_level: 'normal',
+});
+
+describe('appRoutes', () => {
+  it('resolves public and QR routes across domain files', () => {
+    expect(renderAppAt('/map')).toContain('SCR-PUB-02');
+    expect(renderAppAt('/catalog')).toContain('SCR-PUB-05');
+    expect(renderAppAt('/community')).toContain('SCR-PUB-08');
+    expect(renderAppAt('/login')).toContain('SCR-AUTH-01');
+
+    const qrHtml = renderAppAt('/traceability/BT-01');
+    expect(qrHtml).toContain('SCR-PUB-07');
+    expect(qrHtml).toContain('Truy xuất nguồn gốc');
+  });
+
+  it('resolves portal routes for matching authenticated roles', () => {
+    expect(renderAppAt('/buyer/requests', makeUser('buyer'))).toContain('SCR-BUY-01');
+    expect(renderAppAt('/artisan/dashboard', makeUser('artisan'))).toContain('SCR-ART-01');
+    expect(renderAppAt('/artisan/products', makeUser('artisan'))).toContain('SCR-ART-03');
+    expect(renderAppAt('/artisan/batches', makeUser('artisan'))).toContain('SCR-ART-04');
+    expect(renderAppAt('/artisan/allocations', makeUser('artisan'))).toContain('SCR-ART-09');
+    expect(renderAppAt('/admin/dashboard', makeUser('admin'))).toContain('SCR-ADM-01');
+    expect(renderAppAt('/admin/artisans', makeUser('admin'))).toContain('SCR-ADM-02');
+    expect(renderAppAt('/admin/categories', makeUser('admin'))).toContain('SCR-ADM-06');
+  });
+
+  it('renders 404 NotFoundPage for unknown paths', () => {
+    const html = renderAppAt('/duong-dan-khong-ton-tai');
+    expect(html).toContain('404');
+    expect(html).toContain('Không tìm thấy trang');
+  });
+});
