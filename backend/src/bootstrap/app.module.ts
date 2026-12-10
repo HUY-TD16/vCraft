@@ -8,7 +8,10 @@ import { IdentityModule } from '../modules/identity/identity.module';
 import { MediaService } from '../modules/media/application/services/media.service';
 import { MediaModule } from '../modules/media/media.module';
 import { TraceabilityModule } from '../modules/traceability/traceability.module';
-import { TradingModule } from '../modules/trading/trading.module';
+import {
+  TradingAcceptanceService,
+  TradingModule,
+} from '../modules/trading/trading.module';
 import { WorkshopService } from '../modules/workshops/application/services/workshop.service';
 import { WorkshopsModule } from '../modules/workshops/workshops.module';
 import { TradingWorkflowsModule } from '../workflows/trading-workflows.module';
@@ -22,8 +25,11 @@ const traceabilityModule = TraceabilityModule.register(undefined, {
 const catalogModule = CatalogModule.register(CatalogService, {
   imports: [mediaModule, traceabilityModule],
 });
+const tradingModule = TradingModule.register(TradingAcceptanceService, {
+  imports: [workshopsModule],
+});
 const tradingWorkflowsModule = TradingWorkflowsModule.register({
-  imports: [catalogModule, traceabilityModule, workshopsModule],
+  imports: [tradingModule, catalogModule, traceabilityModule, workshopsModule],
 });
 
 @Module({
@@ -35,7 +41,7 @@ const tradingWorkflowsModule = TradingWorkflowsModule.register({
     workshopsModule,
     traceabilityModule,
     catalogModule,
-    TradingModule,
+    tradingModule,
     tradingWorkflowsModule,
   ],
   controllers: [],

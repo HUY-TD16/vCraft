@@ -7,6 +7,12 @@ import type { Request } from 'express';
 import { AppModule } from '../../src/bootstrap/app.module';
 import { IDENTITY_CONTRACT } from '../../src/modules/identity/public/contracts/identity.contract';
 import { IdentityService } from '../../src/modules/identity/application/services/identity.service';
+import { WORKSHOP_CONTRACT } from '../../src/modules/workshops/public/contracts/workshop.contract';
+import { WorkshopService } from '../../src/modules/workshops/application/services/workshop.service';
+import { QuotationService } from '../../src/modules/trading/application/services/quotation.service';
+import { FulfillmentService } from '../../src/modules/trading/application/services/fulfillment.service';
+import { TradingAcceptanceService } from '../../src/modules/trading/application/services/trading-acceptance.service';
+import { TRADING_CONTRACT } from '../../src/modules/trading/public/contracts/trading.contract';
 import { PrismaService } from '../../src/infrastructure/database/prisma/prisma.service';
 import { AuthenticationGuard } from '../../src/common/security/guards/authentication.guard';
 import { RolesGuard } from '../../src/common/security/guards/roles.guard';
@@ -165,5 +171,36 @@ describe('AppModule composition', () => {
     await expect(emptySecurity.canActivate(context)).rejects.toMatchObject({
       code: 'SECURITY_SERVICE_UNAVAILABLE',
     });
+  });
+
+  it('wires WorkshopsModule into TradingModule so Trading services receive WorkshopService as WORKSHOP_CONTRACT', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://user:password@localhost:5432/test');
+    vi.stubEnv('SESSION_SECRET', 'test_secret_change_in_production_32_chars');
+    vi.stubEnv('NODE_ENV', 'development');
+    const connectSpy = vi.spyOn(PrismaService.prototype, 'onModuleInit').mockResolvedValue();
+    const disconnectSpy = vi.spyOn(PrismaService.prototype, 'onModuleDestroy').mockResolvedValue();
+
+    try {
+      const app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
+      try {
+        const workshopContract = app.get(WORKSHOP_CONTRACT);
+        expect(workshopContract).toBeInstanceOf(WorkshopService);
+
+        const quotationService = app.get(QuotationService) as unknown as { workshopContract?: unknown };
+        const fulfillmentService = app.get(FulfillmentService) as unknown as { workshopContract?: unknown };
+        const acceptanceService = app.get(TradingAcceptanceService) as unknown as { workshopContract?: unknown };
+
+        expect(quotationService.workshopContract).toBe(workshopContract);
+        expect(fulfillmentService.workshopContract).toBe(workshopContract);
+        expect(acceptanceService.workshopContract).toBe(workshopContract);
+        expect(app.get(TRADING_CONTRACT)).toBe(acceptanceService);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      connectSpy.mockRestore();
+      disconnectSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

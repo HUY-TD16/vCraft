@@ -88,9 +88,22 @@ export class TradingWorkflowsModule {
   static register(
     dependencies: Pick<ModuleMetadata, 'imports'> = {},
   ): DynamicModule {
+    const imports = dependencies.imports ?? [];
+    const hasTradingModule = imports.some(
+      (item) =>
+        item === TradingModule ||
+        (typeof item === 'object' &&
+          item !== null &&
+          'module' in item &&
+          item.module === TradingModule),
+    );
     return {
       module: TradingWorkflowsModule,
-      imports: [DatabaseModule, TradingModule, ...(dependencies.imports ?? [])],
+      imports: [
+        DatabaseModule,
+        ...(hasTradingModule ? [] : [TradingModule]),
+        ...imports,
+      ],
       controllers: workflowControllers,
       providers: workflowProviders,
       exports: [SendRequestWorkflow, AcceptQuotationWorkflow, LinkBatchesWorkflow],
