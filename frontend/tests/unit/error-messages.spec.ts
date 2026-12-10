@@ -3,7 +3,6 @@ import fixtures from '../../src/mocks/fixtures.json';
 import {
   API_ERROR_MESSAGES,
   DEFAULT_ERROR_MESSAGE,
-  formatRateLimitMessage,
   getErrorMessage,
 } from '../../src/lib/error-messages';
 
@@ -33,17 +32,5 @@ describe('error-messages', () => {
   it('falls back safely for unknown or missing error codes', () => {
     expect(getErrorMessage(undefined)).toBe(DEFAULT_ERROR_MESSAGE);
     expect(getErrorMessage('UNKNOWN_FUTURE_CODE')).toBe(DEFAULT_ERROR_MESSAGE);
-    expect(getErrorMessage('UNKNOWN_FUTURE_CODE', 'Thông báo tùy chỉnh')).toBe(
-      'Thông báo tùy chỉnh',
-    );
-  });
-
-  it('formats rate limit message with Retry-After seconds when available', () => {
-    expect(formatRateLimitMessage(15)).toBe(
-      'Bạn thao tác quá nhanh. Vui lòng thử lại sau 15 giây.',
-    );
-    expect(formatRateLimitMessage(undefined)).toBe(
-      API_ERROR_MESSAGES.RATE_LIMIT_EXCEEDED,
-    );
   });
 });

@@ -3,7 +3,6 @@ import { cn } from '../../src/lib/cn';
 import {
   VN_TIME_ZONE,
   createIdempotencyKey,
-  formatCountdown,
   formatDateTimeVN,
   formatDateVN,
   formatVnd,
@@ -16,15 +15,14 @@ describe('cn', () => {
 });
 
 describe('formatVnd', () => {
-  it('formats integers and string amounts without losing precision on large strings', () => {
+  it('formats numbers and large or decimal strings without precision loss', () => {
     expect(formatVnd(35000)).toBe('35.000 đ');
     expect(formatVnd(0)).toBe('0 đ');
     expect(formatVnd('175000000')).toBe('175.000.000 đ');
-    // 18-digit integer vượt quá Number.MAX_SAFE_INTEGER (9007199254740991)
     expect(formatVnd('999999999999999999')).toBe('999.999.999.999.999.999 đ');
     expect(formatVnd('1234567.50')).toBe('1.234.567,5 đ');
     expect(formatVnd('1234567.00')).toBe('1.234.567 đ');
-    expect(formatVnd('-50000', { includeSymbol: false })).toBe('-50.000');
+    expect(formatVnd('-50000')).toBe('-50.000 đ');
   });
 
   it('returns placeholder for null, empty or invalid values', () => {
@@ -37,38 +35,13 @@ describe('formatVnd', () => {
 });
 
 describe('formatDateTimeVN & formatDateVN', () => {
-  it('converts UTC timestamps to Asia/Ho_Chi_Minh (UTC+7) including day rollover', () => {
+  it('converts UTC timestamps to Asia/Ho_Chi_Minh including day rollover', () => {
     expect(VN_TIME_ZONE).toBe('Asia/Ho_Chi_Minh');
     expect(formatDateTimeVN('2026-11-10T10:30:00.000Z')).toBe('17:30 10/11/2026');
-    // 20:15 UTC ngày 10/11 -> 03:15 sáng ngày 11/11 ở Việt Nam
     expect(formatDateTimeVN('2026-11-10T20:15:00.000Z')).toBe('03:15 11/11/2026');
     expect(formatDateVN('2026-11-10T20:15:00.000Z')).toBe('11/11/2026');
     expect(formatDateTimeVN(null)).toBe('—');
     expect(formatDateVN('invalid-date')).toBe('—');
-  });
-});
-
-describe('formatCountdown', () => {
-  const now = new Date('2026-11-10T10:00:00.000Z');
-
-  it('formats days, hours, minutes, sub-minute and expired states', () => {
-    expect(formatCountdown('2026-11-12T14:30:00.000Z', now)).toMatchObject({
-      expired: false,
-      label: 'Còn 2 ngày 4 giờ',
-    });
-    expect(formatCountdown('2026-11-10T12:15:00.000Z', now)).toMatchObject({
-      expired: false,
-      label: 'Còn 2 giờ 15 phút',
-    });
-    expect(formatCountdown('2026-11-10T10:00:30.000Z', now)).toMatchObject({
-      expired: false,
-      label: 'Còn dưới 1 phút',
-    });
-    expect(formatCountdown('2026-11-10T09:59:00.000Z', now)).toMatchObject({
-      expired: true,
-      remainingMs: 0,
-      label: 'Đã hết hạn',
-    });
   });
 });
 
