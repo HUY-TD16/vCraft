@@ -1,0 +1,132 @@
+import { useState, type ReactNode } from 'react';
+import { LogOut, KeyRound, Menu, X } from 'lucide-react';
+import { Link, NavLink, Outlet } from 'react-router';
+import { useAuth } from '@/app/providers/AuthProvider';
+import { cn } from '@/lib/cn';
+
+export interface PortalNavItem {
+  readonly to: string;
+  readonly label: string;
+  readonly end?: boolean;
+}
+
+export interface PortalShellProps {
+  readonly portalTitle: string;
+  readonly navItems: readonly PortalNavItem[];
+  readonly banner?: ReactNode;
+}
+
+const portalNavLinkClass = ({ isActive }: { readonly isActive: boolean }) =>
+  cn(
+    'flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors',
+    isActive ? 'bg-terracotta text-porcelain' : 'text-charcoal hover:bg-brand-100',
+  );
+
+export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps) {
+  const { user, logout } = useAuth();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between">
+      <nav aria-label={portalTitle} className="flex flex-col gap-1">
+        {navItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            onClick={() => setDrawerOpen(false)}
+            className={portalNavLinkClass}
+          >
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className="mt-6 flex flex-col gap-1 border-t border-brand-200 pt-4">
+        <NavLink
+          to="/account/password"
+          onClick={() => setDrawerOpen(false)}
+          className={portalNavLinkClass}
+        >
+          <KeyRound size={16} aria-hidden="true" />
+          <span>Đổi mật khẩu</span>
+        </NavLink>
+        <button
+          type="button"
+          onClick={() => {
+            setDrawerOpen(false);
+            void logout();
+          }}
+          className="flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-kiln-red hover:bg-rose-50"
+        >
+          <LogOut size={16} aria-hidden="true" />
+          <span>Đăng xuất</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen flex-col bg-porcelain text-charcoal">
+      <header className="sticky top-0 z-30 border-b border-brand-200 bg-surface">
+        <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="Mở thanh điều hướng"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((prev) => !prev)}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-brand-200 text-charcoal lg:hidden"
+            >
+              {drawerOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+            <Link to="/" className="font-brand text-2xl text-terracotta">
+              vCraft
+            </Link>
+            <span className="hidden border-l border-brand-200 pl-3 text-sm font-medium text-muted sm:inline">
+              {portalTitle}
+            </span>
+          </div>
+
+          <div className="text-sm font-medium text-charcoal">
+            {user?.display_name || user?.username}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex flex-1">
+        <aside className="hidden w-64 shrink-0 border-r border-brand-200 bg-surface p-4 lg:block">
+          {sidebarContent}
+        </aside>
+
+        {drawerOpen && (
+          <div className="fixed inset-0 z-40 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-charcoal/40"
+              onClick={() => setDrawerOpen(false)}
+            />
+            <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-surface p-4 shadow-xl">
+              <div className="mb-4 flex items-center justify-between border-b border-brand-200 pb-3">
+                <span className="text-sm font-semibold text-charcoal">{portalTitle}</span>
+                <button
+                  type="button"
+                  aria-label="Đóng thanh điều hướng"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-muted hover:text-charcoal"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto">{sidebarContent}</div>
+            </aside>
+          </div>
+        )}
+
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {banner && <div className="mb-5">{banner}</div>}
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
