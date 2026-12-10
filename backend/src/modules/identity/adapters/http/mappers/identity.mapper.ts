@@ -68,6 +68,30 @@ export function toCreatedArtisanDto(
   };
 }
 
+export interface AccountSummaryDto {
+  id: Id;
+  username: string;
+  display_name: string | null;
+  role: Role;
+  workshop_id: Id | null;
+}
+
+export function toAccountSummaryDto(account: {
+  id: bigint | string;
+  username: string;
+  display_name: string | null;
+  role: string;
+  workshop?: { id: bigint | string } | null;
+}): AccountSummaryDto {
+  return {
+    id: String(account.id) as Id,
+    username: account.username,
+    display_name: account.display_name,
+    role: account.role as Role,
+    workshop_id: account.workshop ? (String(account.workshop.id) as Id) : null,
+  };
+}
+
 export function toResetPasswordDto(
   targetAccountId: Id,
   tempPassword: string,

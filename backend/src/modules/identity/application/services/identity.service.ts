@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
 import type {
   AuthenticatedActor,
@@ -8,7 +8,9 @@ import type {
   SessionLevel,
   TrustedActor,
 } from '../../../../common/application/types/contract-types';
+import { toPrismaOffset } from '../../../../common/application/types/pagination';
 import { BusinessRuleException } from '../../../../common/domain/errors/business-rule.exception';
+import { HttpResult } from '../../../../common/http/interceptors/response-envelope.interceptor';
 import { PrismaTransactionRunner } from '../../../../infrastructure/database/transactions/prisma-transaction-runner';
 import { SESSION_MANAGER, type ISessionManager } from '../ports/session-manager.port';
 import { PASSWORD_HASHER, type IPasswordHasher } from '../ports/password-hasher.port';
@@ -25,12 +27,16 @@ import {
   TEMP_PASSWORD_DURATION_MS,
 } from '../../domain/entities/account.entity';
 import {
+  toAccountSummaryDto,
   toCreatedArtisanDto,
   toLoginUserDto,
   toMeDto,
   toRegisteredBuyerDto,
   toResetPasswordDto,
+  type AccountSummaryDto,
 } from '../../adapters/http/mappers/identity.mapper';
+import type { ListAdminAccountsQueryDto } from '../../adapters/http/dtos/list-admin-accounts.dto';
+import { AuthRateLimiterService } from './auth-rate-limiter.service';
 
 @Injectable()
 export class IdentityService implements IIdentityContract {
@@ -39,6 +45,7 @@ export class IdentityService implements IIdentityContract {
     @Inject(PrismaTransactionRunner) private readonly runner: PrismaTransactionRunner,
     @Inject(PASSWORD_HASHER) private readonly passwordHasher: IPasswordHasher,
     @Inject(IDENTITY_REPOSITORY) private readonly identityRepo: IIdentityRepository,
+    @Optional() @Inject(AuthRateLimiterService) private readonly rateLimiter?: AuthRateLimiterService,
   ) {}
 
   private async prepareTempPassword(durationMs = TEMP_PASSWORD_DURATION_MS) {
@@ -55,6 +62,7 @@ export class IdentityService implements IIdentityContract {
     newPasswordConfirmation: string,
     eventType: string,
     isTemp = false,
+    clientIp?: string,
   ): Promise<void> {
     AccountDomainRules.assertPasswordConfirmationMatch(newPassword, newPasswordConfirmation);
     AccountDomainRules.assertNewPasswordDifferent(
@@ -65,6 +73,9 @@ export class IdentityService implements IIdentityContract {
         : 'Mật khẩu mới phải khác mật khẩu hiện tại',
     );
 
+    const rateKey = `account:${actor.accountId}`;
+    this.rateLimiter?.assertAllowed(clientIp, rateKey);
+
     await this.runner.run(async tx => {
       const accountId = toBigIntId(actor.accountId);
       const account = await this.identityRepo.lockAccountById(accountId, tx);
@@ -74,9 +85,11 @@ export class IdentityService implements IIdentityContract {
         throw new BusinessRuleException('SESSION_EXPIRED');
       }
       if (!(await this.passwordHasher.verify(account.password_hash, currentPassword))) {
+        this.rateLimiter?.recordFailure(clientIp, rateKey);
         throw new BusinessRuleException('INVALID_CREDENTIALS');
       }
 
+      this.rateLimiter?.recordSuccess(clientIp, rateKey);
       const newHash = await this.passwordHasher.hash(newPassword);
       const nextVersion = account.auth_version + 1;
 
@@ -196,10 +209,13 @@ export class IdentityService implements IIdentityContract {
     return toRegisteredBuyerDto(created);
   }
 
-  async login(input: {
-    username: string;
-    password: string;
-  }): Promise<{
+  async login(
+    input: {
+      username: string;
+      password: string;
+    },
+    clientIp?: string,
+  ): Promise<{
     user: {
       id: Id;
       username: string;
@@ -210,28 +226,48 @@ export class IdentityService implements IIdentityContract {
     sessionToken: string;
   }> {
     const username = AccountDomainRules.normalizeUsername(input.username);
+    this.rateLimiter?.assertAllowed(clientIp, username);
+
     const account = await this.identityRepo.findAccountByUsername(username);
 
     if (!account || account.is_login_locked) {
       await this.passwordHasher.verify(DUMMY_PASSWORD_HASH, input.password);
+      this.rateLimiter?.recordFailure(clientIp, username);
       throw new BusinessRuleException('INVALID_CREDENTIALS');
     }
 
     if (!(await this.passwordHasher.verify(account.password_hash, input.password))) {
+      this.rateLimiter?.recordFailure(clientIp, username);
       throw new BusinessRuleException('INVALID_CREDENTIALS');
     }
 
     const isTemp = Boolean(account.temp_password_expires_at);
     if (isTemp && AccountDomainRules.isTempPasswordExpired(account.temp_password_expires_at)) {
+      this.rateLimiter?.recordFailure(clientIp, username);
       throw new BusinessRuleException('INVALID_CREDENTIALS');
     }
 
     const sessionLevel: SessionLevel = isTemp ? 'temp_password' : 'normal';
-    const createdSession = await this.sessionManager.createSession({
-      accountId: String(account.id),
-      authVersion: account.auth_version,
-      level: sessionLevel,
+    const createdSession = await this.runner.run(async tx => {
+      const locked = await this.identityRepo.lockAccountById(account.id, tx);
+      if (
+        !locked ||
+        locked.is_login_locked ||
+        locked.auth_version !== account.auth_version ||
+        (isTemp && AccountDomainRules.isTempPasswordExpired(locked.temp_password_expires_at))
+      ) {
+        this.rateLimiter?.recordFailure(clientIp, username);
+        throw new BusinessRuleException('INVALID_CREDENTIALS');
+      }
+
+      return this.sessionManager.createSession({
+        accountId: String(account.id),
+        authVersion: locked.auth_version,
+        level: sessionLevel,
+      });
     });
+
+    this.rateLimiter?.recordSuccess(clientIp, username);
 
     return {
       user: toLoginUserDto(account, sessionLevel),
@@ -268,6 +304,7 @@ export class IdentityService implements IIdentityContract {
       new_password: string;
       new_password_confirmation: string;
     },
+    clientIp?: string,
   ): Promise<void> {
     await this.applyPasswordUpdate(
       actor,
@@ -276,6 +313,7 @@ export class IdentityService implements IIdentityContract {
       input.new_password_confirmation,
       'password_changed',
       false,
+      clientIp,
     );
   }
 
@@ -286,6 +324,7 @@ export class IdentityService implements IIdentityContract {
       new_password: string;
       new_password_confirmation: string;
     },
+    clientIp?: string,
   ): Promise<void> {
     await this.applyPasswordUpdate(
       actor,
@@ -294,7 +333,25 @@ export class IdentityService implements IIdentityContract {
       input.new_password_confirmation,
       'temp_password_changed',
       true,
+      clientIp,
     );
+  }
+
+  async listAccounts(
+    actor: AuthenticatedActor,
+    query: ListAdminAccountsQueryDto,
+  ): Promise<HttpResult<readonly AccountSummaryDto[]>> {
+    if (actor.role !== 'admin') throw new BusinessRuleException('PERMISSION_DENIED');
+
+    const { skip, take } = toPrismaOffset(query);
+    const { accounts, totalRecords } = await this.identityRepo.findManyAccounts({
+      search: query.search,
+      role: query.role,
+      skip,
+      take,
+    });
+
+    return HttpResult.paginated(accounts.map(toAccountSummaryDto), totalRecords, query);
   }
 
   async createArtisanAccount(
@@ -352,6 +409,7 @@ export class IdentityService implements IIdentityContract {
       reason: string;
       verification_evidence: string;
     },
+    clientIp?: string,
   ): Promise<{
     account_id: Id;
     temporary_password: string;
@@ -361,6 +419,9 @@ export class IdentityService implements IIdentityContract {
     if (actor.role !== 'admin') throw new BusinessRuleException('PERMISSION_DENIED');
     const targetIdBig = toBigIntId(targetAccountId);
     if (actor.accountId === targetAccountId) throw new BusinessRuleException('PERMISSION_DENIED');
+
+    const rateKey = `account:${actor.accountId}`;
+    this.rateLimiter?.assertAllowed(clientIp, rateKey);
 
     const { tempPassword, passwordHash, expiresAt } = await this.prepareTempPassword();
 
@@ -379,8 +440,11 @@ export class IdentityService implements IIdentityContract {
       AccountDomainRules.assertValidSessionAccount(admin, actor.authVersion, 'admin');
 
       if (!(await this.passwordHasher.verify(admin.password_hash, input.admin_current_password))) {
+        this.rateLimiter?.recordFailure(clientIp, rateKey);
         throw new BusinessRuleException('INVALID_CREDENTIALS');
       }
+
+      this.rateLimiter?.recordSuccess(clientIp, rateKey);
 
       if (!target) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
       if (target.role === 'admin') throw new BusinessRuleException('PERMISSION_DENIED');

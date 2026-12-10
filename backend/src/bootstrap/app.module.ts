@@ -15,6 +15,7 @@ import {
 } from '../modules/trading/trading.module';
 import { WorkshopService } from '../modules/workshops/application/services/workshop.service';
 import { WorkshopsModule } from '../modules/workshops/workshops.module';
+import { RegisterArtisanWorkflowModule } from '../workflows/register-artisan/register-artisan.module';
 import { TradingWorkflowsModule } from '../workflows/trading-workflows.module';
 
 const identityModule = IdentityModule.register(IdentityService);
@@ -32,6 +33,9 @@ const tradingModule = TradingModule.register(TradingAcceptanceService, {
 const tradingWorkflowsModule = TradingWorkflowsModule.register({
   imports: [tradingModule, catalogModule, traceabilityModule, workshopsModule],
 });
+const registerArtisanWorkflowModule = RegisterArtisanWorkflowModule.register({
+  imports: [identityModule, workshopsModule, mediaModule],
+});
 
 @Module({
   imports: [
@@ -45,6 +49,7 @@ const tradingWorkflowsModule = TradingWorkflowsModule.register({
     CommunityModule,
     tradingModule,
     tradingWorkflowsModule,
+    registerArtisanWorkflowModule,
   ],
   controllers: [],
   providers: [],

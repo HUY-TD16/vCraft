@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IdentityService } from '../../../src/modules/identity/application/services/identity.service';
+import { AuthRateLimiterService } from '../../../src/modules/identity/application/services/auth-rate-limiter.service';
 import { PrismaIdentityRepository } from '../../../src/modules/identity/adapters/persistence/repositories/prisma-identity.repository';
 import type { ISessionManager } from '../../../src/modules/identity/application/ports/session-manager.port';
 import type { IPasswordHasher } from '../../../src/modules/identity/application/ports/password-hasher.port';
@@ -34,6 +35,8 @@ function createMocks() {
         if (where.id) return accountsDb.get(where.id) ?? null;
         return null;
       }),
+      findMany: vi.fn(),
+      count: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
     },
@@ -302,7 +305,7 @@ describe('IdentityService', () => {
   describe('login', () => {
     it('returns normal session when credentials match and no temp password exists', async () => {
       const { service, client, sessionManager } = createMocks();
-      client.account.findUnique.mockResolvedValueOnce({
+      const row = {
         id: 2001n,
         username: 'buyer_test',
         password_hash: 'hashed-CorrectPassword123!',
@@ -311,7 +314,9 @@ describe('IdentityService', () => {
         is_login_locked: false,
         temp_password_expires_at: null,
         workshop: null,
-      });
+      };
+      client.account.findUnique.mockResolvedValueOnce(row);
+      client.$queryRaw.mockResolvedValueOnce([row]);
       (sessionManager.createSession as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
         token: 'sess-token-123',
         session: { id: 's-1', level: 'normal' },
@@ -340,7 +345,7 @@ describe('IdentityService', () => {
     it('returns temp_password session when temp_password_expires_at is active', async () => {
       const { service, client, sessionManager } = createMocks();
       const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
-      client.account.findUnique.mockResolvedValueOnce({
+      const row = {
         id: 3001n,
         username: 'artisan_temp',
         password_hash: 'hashed-TempPassword123!',
@@ -349,7 +354,9 @@ describe('IdentityService', () => {
         is_login_locked: false,
         temp_password_expires_at: future,
         workshop: { id: 501n },
-      });
+      };
+      client.account.findUnique.mockResolvedValueOnce(row);
+      client.$queryRaw.mockResolvedValueOnce([row]);
       (sessionManager.createSession as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
         token: 'temp-token-456',
         session: { id: 's-2', level: 'temp_password' },
@@ -429,6 +436,100 @@ describe('IdentityService', () => {
       await expect(
         service.login({ username: 'locked_user', password: 'Password123!' }),
       ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    });
+
+    it('rejects login without creating session when auth_version changes before lock', async () => {
+      const { service, client, sessionManager } = createMocks();
+      const initial = {
+        id: 2001n,
+        username: 'buyer_race',
+        password_hash: 'hashed-CorrectPassword123!',
+        role: 'buyer',
+        auth_version: 1,
+        is_login_locked: false,
+        temp_password_expires_at: null,
+        workshop: null,
+      };
+      client.account.findUnique.mockResolvedValueOnce(initial);
+      client.$queryRaw.mockResolvedValueOnce([{ ...initial, auth_version: 2 }]);
+
+      await expect(
+        service.login({ username: 'buyer_race', password: 'CorrectPassword123!' }),
+      ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+      expect(sessionManager.createSession).not.toHaveBeenCalled();
+    });
+
+    it('throws RATE_LIMIT_EXCEEDED after 5 failed login attempts from same IP and username', async () => {
+      const { client, sessionManager, runner, passwordHasher, repo } = createMocks();
+      const rateLimiter = new AuthRateLimiterService(() => 1_000_000);
+      const serviceWithLimiter = new IdentityService(
+        sessionManager,
+        runner,
+        passwordHasher,
+        repo,
+        rateLimiter,
+      );
+      client.account.findUnique.mockResolvedValue(null);
+
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          serviceWithLimiter.login({ username: 'nobody', password: 'WrongPassword123!' }, '127.0.0.1'),
+        ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+      }
+
+      await expect(
+        serviceWithLimiter.login({ username: 'nobody', password: 'WrongPassword123!' }, '127.0.0.1'),
+      ).rejects.toMatchObject({ code: 'RATE_LIMIT_EXCEEDED' });
+    });
+  });
+
+  describe('listAccounts (admin)', () => {
+    const adminActor: AuthenticatedActor = {
+      accountId: '99',
+      role: 'admin',
+      workshopId: null,
+      authVersion: 1,
+      sessionId: 'admin-sess',
+      sessionLevel: 'normal',
+    };
+
+    it('returns paginated buyer/artisan account summaries without secrets', async () => {
+      const { service, client } = createMocks();
+      client.account.findMany.mockResolvedValueOnce([
+        {
+          id: 2005n,
+          username: 'artisan_qv',
+          display_name: null,
+          role: 'artisan',
+          workshop: { id: 305n },
+        },
+      ]);
+      client.account.count.mockResolvedValueOnce(1);
+
+      const res = await service.listAccounts(adminActor, {
+        search: 'artisan',
+        role: 'artisan',
+        page: 1,
+        limit: 20,
+      });
+
+      expect(res.data).toEqual([
+        {
+          id: '2005',
+          username: 'artisan_qv',
+          display_name: null,
+          role: 'artisan',
+          workshop_id: '305',
+        },
+      ]);
+      expect(res.metadata.pagination?.total_records).toBe(1);
+    });
+
+    it('rejects non-admin actor with PERMISSION_DENIED', async () => {
+      const { service } = createMocks();
+      await expect(
+        service.listAccounts({ ...adminActor, role: 'buyer' }, { page: 1, limit: 20 }),
+      ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     });
   });
 

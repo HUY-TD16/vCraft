@@ -6,6 +6,7 @@ import type { TransactionContext } from '../../../../../common/application/ports
 import { BusinessRuleException } from '../../../../../common/domain/errors/business-rule.exception';
 import { logSecurityAudit } from '../../../../../common/security/audit-logger';
 import type {
+  AccountSummaryRecord,
   AccountWithWorkshopRecord,
   IIdentityRepository,
   LockedAccountRecord,
@@ -21,6 +22,45 @@ export class PrismaIdentityRepository implements IIdentityRepository {
   private client(tx?: TransactionContext) {
     if (tx) return this.runner.getClient(tx);
     return this.prisma ?? (this.runner as unknown as { prisma: PrismaService }).prisma;
+  }
+
+  async findManyAccounts(params: {
+    search?: string;
+    role?: 'buyer' | 'artisan';
+    skip: number;
+    take: number;
+  }): Promise<{ accounts: AccountSummaryRecord[]; totalRecords: number }> {
+    const db = this.client();
+    const where: Prisma.AccountWhereInput = {
+      role: params.role ? params.role : { in: ['buyer', 'artisan'] },
+      ...(params.search
+        ? {
+            OR: [
+              { username: { contains: params.search, mode: 'insensitive' } },
+              { display_name: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [accounts, totalRecords] = await Promise.all([
+      db.account.findMany({
+        where,
+        select: {
+          id: true,
+          username: true,
+          display_name: true,
+          role: true,
+          workshop: { select: { id: true } },
+        },
+        orderBy: { id: 'asc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      db.account.count({ where }),
+    ]);
+
+    return { accounts, totalRecords };
   }
 
   async lockAccountById(

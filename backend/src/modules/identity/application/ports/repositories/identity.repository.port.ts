@@ -23,7 +23,22 @@ export interface AccountWithWorkshopRecord {
   workshop?: { id: bigint } | null;
 }
 
+export interface AccountSummaryRecord {
+  id: bigint;
+  username: string;
+  display_name: string | null;
+  role: string;
+  workshop?: { id: bigint } | null;
+}
+
 export interface IIdentityRepository {
+  findManyAccounts(params: {
+    search?: string;
+    role?: 'buyer' | 'artisan';
+    skip: number;
+    take: number;
+  }): Promise<{ accounts: AccountSummaryRecord[]; totalRecords: number }>;
+
   lockAccountById(id: bigint, tx: TransactionContext): Promise<LockedAccountRecord | null>;
 
   findSessionById(

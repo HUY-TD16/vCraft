@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
@@ -38,6 +39,7 @@ export class AuthController {
 
   @Get('csrf')
   @Public()
+  @Header('Cache-Control', 'no-store')
   async getCsrf(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const sessionToken = req.cookies?.[getSessionCookieName(this.config?.NODE_ENV)];
     if (typeof sessionToken === 'string' && sessionToken) {
@@ -72,6 +74,7 @@ export class AuthController {
   @Post('register-buyer')
   @Public()
   @HttpCode(HttpStatus.CREATED)
+  @Header('Cache-Control', 'no-store')
   async registerBuyer(@Body() dto: RegisterBuyerDto) {
     return this.identityService.registerBuyer(dto);
   }
@@ -79,8 +82,10 @@ export class AuthController {
   @Post('login')
   @Public()
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    const result = await this.identityService.login(dto);
+  @Header('Cache-Control', 'no-store')
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response, @Req() req?: Request) {
+    const clientIp = req?.ip ?? req?.socket?.remoteAddress;
+    const result = await this.identityService.login(dto, clientIp);
     setSessionCookie(res, result.sessionToken, result.user.session_level, this.config?.NODE_ENV);
     res.clearCookie(getPreauthCookieName(this.config?.NODE_ENV), {
       path: '/',
@@ -97,6 +102,7 @@ export class AuthController {
   @Get('me')
   @Roles('buyer', 'artisan', 'admin')
   @SessionLevels('normal')
+  @Header('Cache-Control', 'no-store')
   async getMe(@CurrentActor() actor: AuthenticatedActor) {
     return this.identityService.getMe(actor);
   }
@@ -105,6 +111,7 @@ export class AuthController {
   @Roles('buyer', 'artisan', 'admin')
   @SessionLevels('normal', 'temp_password')
   @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const sessionToken = req.cookies?.[getSessionCookieName(this.config?.NODE_ENV)];
     await this.identityService.logout(sessionToken);
@@ -116,12 +123,15 @@ export class AuthController {
   @Roles('buyer', 'artisan', 'admin')
   @SessionLevels('normal')
   @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
   async changePassword(
     @CurrentActor() actor: AuthenticatedActor,
     @Body() dto: ChangePasswordDto,
     @Res({ passthrough: true }) res: Response,
+    @Req() req?: Request,
   ) {
-    await this.identityService.changePassword(actor, dto);
+    const clientIp = req?.ip ?? req?.socket?.remoteAddress;
+    await this.identityService.changePassword(actor, dto, clientIp);
     clearSessionCookie(res, this.config?.NODE_ENV);
     return { reauthentication_required: true };
   }
@@ -130,12 +140,15 @@ export class AuthController {
   @Roles('buyer', 'artisan', 'admin')
   @SessionLevels('temp_password')
   @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
   async changeTempPassword(
     @CurrentActor() actor: AuthenticatedActor,
     @Body() dto: ChangeTempPasswordDto,
     @Res({ passthrough: true }) res: Response,
+    @Req() req?: Request,
   ) {
-    await this.identityService.changeTempPassword(actor, dto);
+    const clientIp = req?.ip ?? req?.socket?.remoteAddress;
+    await this.identityService.changeTempPassword(actor, dto, clientIp);
     clearSessionCookie(res, this.config?.NODE_ENV);
     return { reauthentication_required: true };
   }

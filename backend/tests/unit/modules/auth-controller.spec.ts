@@ -248,7 +248,7 @@ describe('AuthController', () => {
 
       const result = await controller.changePassword(actor, dto, res);
       expect(result).toEqual({ reauthentication_required: true });
-      expect(identityService.changePassword).toHaveBeenCalledWith(actor, dto);
+      expect(identityService.changePassword).toHaveBeenCalledWith(actor, dto, undefined);
       expect(res.clearCookie).toHaveBeenCalledWith('vcraft-session', expect.anything());
     });
   });
@@ -272,7 +272,7 @@ describe('AuthController', () => {
 
       const result = await controller.changeTempPassword(actor, dto, res);
       expect(result).toEqual({ reauthentication_required: true });
-      expect(identityService.changeTempPassword).toHaveBeenCalledWith(actor, dto);
+      expect(identityService.changeTempPassword).toHaveBeenCalledWith(actor, dto, undefined);
       expect(res.clearCookie).toHaveBeenCalledWith('vcraft-session', expect.anything());
     });
   });

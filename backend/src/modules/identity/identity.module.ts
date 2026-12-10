@@ -6,6 +6,7 @@ import { PASSWORD_HASHER } from './application/ports/password-hasher.port';
 import { Argon2PasswordHasher } from './adapters/crypto/argon2-password-hasher';
 import { SESSION_MANAGER } from './application/ports/session-manager.port';
 import { SessionManagerService } from './application/services/session-manager.service';
+import { AuthRateLimiterService } from './application/services/auth-rate-limiter.service';
 import { IDENTITY_REPOSITORY } from './application/ports/repositories/identity.repository.port';
 import { PrismaIdentityRepository } from './adapters/persistence/repositories/prisma-identity.repository';
 import { IdentityService } from './application/services/identity.service';
@@ -20,6 +21,7 @@ import { AdminAccountsController } from './adapters/http/controllers/admin-accou
     { provide: PASSWORD_HASHER, useExisting: Argon2PasswordHasher },
     SessionManagerService,
     { provide: SESSION_MANAGER, useExisting: SessionManagerService },
+    AuthRateLimiterService,
     PrismaIdentityRepository,
     { provide: IDENTITY_REPOSITORY, useExisting: PrismaIdentityRepository },
     IdentityService,
@@ -32,6 +34,7 @@ import { AdminAccountsController } from './adapters/http/controllers/admin-accou
     Argon2PasswordHasher,
     SESSION_MANAGER,
     SessionManagerService,
+    AuthRateLimiterService,
     IDENTITY_REPOSITORY,
     PrismaIdentityRepository,
   ],

@@ -16,6 +16,9 @@ import { TRADING_CONTRACT } from '../../src/modules/trading/public/contracts/tra
 import { CommunityService } from '../../src/modules/community/application/services/community.service';
 import { PublicNewsController } from '../../src/modules/community/adapters/http/controllers/public-news.controller';
 import { AdminNewsController } from '../../src/modules/community/adapters/http/controllers/admin-news.controller';
+import { AuthRateLimiterService } from '../../src/modules/identity/application/services/auth-rate-limiter.service';
+import { RegisterArtisanWorkflow } from '../../src/workflows/register-artisan/register-artisan.workflow';
+import { RegisterArtisanController } from '../../src/workflows/register-artisan/register-artisan.controller';
 import { PrismaService } from '../../src/infrastructure/database/prisma/prisma.service';
 import { AuthenticationGuard } from '../../src/common/security/guards/authentication.guard';
 import { RolesGuard } from '../../src/common/security/guards/roles.guard';
@@ -220,6 +223,9 @@ describe('AppModule composition', () => {
         expect(app.get(CommunityService)).toBeInstanceOf(CommunityService);
         expect(app.get(PublicNewsController)).toBeInstanceOf(PublicNewsController);
         expect(app.get(AdminNewsController)).toBeInstanceOf(AdminNewsController);
+        expect(app.get(AuthRateLimiterService)).toBeInstanceOf(AuthRateLimiterService);
+        expect(app.get(RegisterArtisanWorkflow)).toBeInstanceOf(RegisterArtisanWorkflow);
+        expect(app.get(RegisterArtisanController)).toBeInstanceOf(RegisterArtisanController);
       } finally {
         await app.close();
       }
