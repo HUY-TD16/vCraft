@@ -13,6 +13,9 @@ import { QuotationService } from '../../src/modules/trading/application/services
 import { FulfillmentService } from '../../src/modules/trading/application/services/fulfillment.service';
 import { TradingAcceptanceService } from '../../src/modules/trading/application/services/trading-acceptance.service';
 import { TRADING_CONTRACT } from '../../src/modules/trading/public/contracts/trading.contract';
+import { CommunityService } from '../../src/modules/community/application/services/community.service';
+import { PublicNewsController } from '../../src/modules/community/adapters/http/controllers/public-news.controller';
+import { AdminNewsController } from '../../src/modules/community/adapters/http/controllers/admin-news.controller';
 import { PrismaService } from '../../src/infrastructure/database/prisma/prisma.service';
 import { AuthenticationGuard } from '../../src/common/security/guards/authentication.guard';
 import { RolesGuard } from '../../src/common/security/guards/roles.guard';
@@ -194,6 +197,29 @@ describe('AppModule composition', () => {
         expect(fulfillmentService.workshopContract).toBe(workshopContract);
         expect(acceptanceService.workshopContract).toBe(workshopContract);
         expect(app.get(TRADING_CONTRACT)).toBe(acceptanceService);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      connectSpy.mockRestore();
+      disconnectSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('registers CommunityModule controllers and service in AppModule for UC-09', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://user:password@localhost:5432/test');
+    vi.stubEnv('SESSION_SECRET', 'test_secret_change_in_production_32_chars');
+    vi.stubEnv('NODE_ENV', 'development');
+    const connectSpy = vi.spyOn(PrismaService.prototype, 'onModuleInit').mockResolvedValue();
+    const disconnectSpy = vi.spyOn(PrismaService.prototype, 'onModuleDestroy').mockResolvedValue();
+
+    try {
+      const app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
+      try {
+        expect(app.get(CommunityService)).toBeInstanceOf(CommunityService);
+        expect(app.get(PublicNewsController)).toBeInstanceOf(PublicNewsController);
+        expect(app.get(AdminNewsController)).toBeInstanceOf(AdminNewsController);
       } finally {
         await app.close();
       }

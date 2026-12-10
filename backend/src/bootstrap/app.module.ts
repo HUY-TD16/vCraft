@@ -3,6 +3,7 @@ import { SecurityModule } from '../common/security/security.module';
 import { DatabaseModule } from '../infrastructure/database/database.module';
 import { CatalogService } from '../modules/catalog/application/services/catalog.service';
 import { CatalogModule } from '../modules/catalog/catalog.module';
+import { CommunityModule } from '../modules/community/community.module';
 import { IdentityService } from '../modules/identity/application/services/identity.service';
 import { IdentityModule } from '../modules/identity/identity.module';
 import { MediaService } from '../modules/media/application/services/media.service';
@@ -41,6 +42,7 @@ const tradingWorkflowsModule = TradingWorkflowsModule.register({
     workshopsModule,
     traceabilityModule,
     catalogModule,
+    CommunityModule,
     tradingModule,
     tradingWorkflowsModule,
   ],
