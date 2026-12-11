@@ -1,11 +1,18 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { Button } from '../../src/components/ui/Button';
 import { Card } from '../../src/components/ui/Card';
+import { ConfirmDialog } from '../../src/components/ui/ConfirmDialog';
+import { EmptyState } from '../../src/components/ui/EmptyState';
+import { ErrorState } from '../../src/components/ui/ErrorState';
 import { FormField, findFieldError } from '../../src/components/ui/FormField';
 import { Input, Select, Textarea } from '../../src/components/ui/Input';
+import { LoadingSpinner } from '../../src/components/ui/LoadingSpinner';
+import { Modal } from '../../src/components/ui/Modal';
 import { Pagination } from '../../src/components/ui/Pagination';
+import { ProtectedImage } from '../../src/components/ui/ProtectedImage';
 import {
   AllocationBadge,
   QuoteBadge,
@@ -14,6 +21,7 @@ import {
 } from '../../src/components/ui/StateBadge';
 import { Table } from '../../src/components/ui/Table';
 import { Tabs } from '../../src/components/ui/Tabs';
+import { ApiError } from '../../src/lib/api-client';
 
 describe('Button', () => {
   it('renders variants with 44px minimum touch target and disables on isLoading', () => {
@@ -128,5 +136,65 @@ describe('Form & Data Primitives', () => {
     );
     expect(paginationHtml).toContain('(52 mục)');
     expect(paginationHtml).toContain('disabled=""');
+  });
+});
+
+describe('Modal, Feedback & ProtectedImage', () => {
+  it('renders Modal when open, hides when closed, and renders ConfirmDialog', () => {
+    expect(
+      renderToStaticMarkup(
+        createElement(Modal, { isOpen: false, title: 'Ẩn', onClose: () => {} }, 'Nội dung'),
+      ),
+    ).toBe('');
+
+    const dialogHtml = renderToStaticMarkup(
+      createElement(ConfirmDialog, {
+        isOpen: true,
+        title: 'Xóa phân loại',
+        description: 'Bạn chắc chắn muốn xóa?',
+        confirmVariant: 'destructive',
+        isLoading: true,
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+    );
+    expect(dialogHtml).toContain('role="dialog"');
+    expect(dialogHtml).toContain('aria-modal="true"');
+    expect(dialogHtml).toContain('Xóa phân loại');
+    expect(dialogHtml).toContain('Đang xử lý giao dịch...');
+  });
+
+  it('renders EmptyState, ErrorState with 500 trackingId, LoadingSpinner and ProtectedImage', () => {
+    const emptyHtml = renderToStaticMarkup(
+      createElement(EmptyState, { title: 'Chưa có dữ liệu', description: 'Tạo mới để bắt đầu' }),
+    );
+    expect(emptyHtml).toContain('Chưa có dữ liệu');
+
+    const errorHtml = renderToStaticMarkup(
+      createElement(ErrorState, {
+        error: new ApiError({
+          status: 500,
+          code: 'INTERNAL_SERVER_ERROR',
+          trackingId: 'track-500-abc',
+        }),
+        onRetry: () => {},
+      }),
+    );
+    expect(errorHtml).toContain('Mã tra cứu: track-500-abc');
+    expect(errorHtml).toContain('Thử lại');
+
+    expect(renderToStaticMarkup(createElement(LoadingSpinner))).toContain('Đang tải dữ liệu...');
+
+    const imgHtml = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ProtectedImage, {
+          src: '/api/v1/media/current/product/1/images/2/display',
+          alt: 'Bình gốm',
+        }),
+      ),
+    );
+    expect(imgHtml).toContain('animate-pulse');
   });
 });
