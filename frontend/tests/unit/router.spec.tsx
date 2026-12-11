@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { Suspense, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryRouter } from 'react-router';
@@ -29,7 +29,11 @@ function renderAppAt(path: string, user: AuthUser | null = null): string {
       createElement(
         AuthContext.Provider,
         { value: authValue },
-        createElement(RouterProvider, { router }),
+        createElement(
+          Suspense,
+          { fallback: createElement('div', null, 'SUSPENSE_FALLBACK') },
+          createElement(RouterProvider, { router }),
+        ),
       ),
     ),
   );
@@ -64,7 +68,7 @@ describe('appRoutes', () => {
     expect(renderAppAt('/artisan/allocations', makeUser('artisan'))).toContain('SCR-ART-09');
     expect(renderAppAt('/admin/dashboard', makeUser('admin'))).toContain('SCR-ADM-01');
     expect(renderAppAt('/admin/artisans', makeUser('admin'))).toContain('SCR-ADM-02');
-    expect(renderAppAt('/admin/categories', makeUser('admin'))).toContain('SCR-ADM-06');
+    expect(renderAppAt('/admin/categories', makeUser('admin'))).toContain('SUSPENSE_FALLBACK');
   });
 
   it('renders 404 NotFoundPage for unknown paths', () => {

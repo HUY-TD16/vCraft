@@ -1,5 +1,10 @@
+import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
 import { ComingSoonPage } from '@/components/shared/ComingSoonPage';
+
+const AdminCategoriesPage = lazy(
+  () => import('@/features/catalog/admin/pages/AdminCategoriesPage'),
+);
 
 export const catalogPublicRoutes: RouteObject[] = [
   {
@@ -28,12 +33,6 @@ export const catalogArtisanRoutes: RouteObject[] = [
 export const catalogAdminRoutes: RouteObject[] = [
   {
     path: '/admin/categories',
-    element: (
-      <ComingSoonPage
-        screenCode="SCR-ADM-06"
-        title="Quản lý phân loại sản phẩm"
-        owner="Người B"
-      />
-    ),
+    element: <AdminCategoriesPage />,
   },
 ];
