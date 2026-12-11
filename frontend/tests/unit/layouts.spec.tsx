@@ -13,6 +13,7 @@ import {
   type AuthUser,
 } from '../../src/app/providers/AuthProvider';
 import { ComingSoonPage } from '../../src/components/shared/ComingSoonPage';
+import { PageHeader } from '../../src/components/shared/PageHeader';
 
 function makeAuth(user: AuthUser | null): AuthContextValue {
   return {
@@ -63,11 +64,46 @@ describe('PublicLayout', () => {
       ),
     );
 
+    expect(html).toContain('Gốm &amp; Những điều an yên');
+    expect(html).toContain('Gốm mộc. Đời ấm.');
     expect(html).toContain('Bản đồ làng nghề');
     expect(html).toContain('Khám phá xưởng');
     expect(html).toContain('Đăng ký Buyer');
     expect(html).toContain('Đăng nhập');
     expect(html).toContain('SCR-PUB-02');
+  });
+
+  it('renders authenticated user link and PageHeader breadcrumbs', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        AuthContext.Provider,
+        { value: makeAuth(artisanUser) },
+        createElement(
+          MemoryRouter,
+          { initialEntries: ['/catalog'] },
+          createElement(
+            Routes,
+            null,
+            createElement(
+              Route,
+              { element: createElement(PublicLayout) },
+              createElement(Route, {
+                path: '/catalog',
+                element: createElement(PageHeader, {
+                  title: 'Danh mục sản phẩm',
+                  breadcrumbs: [{ label: 'Trang chủ', to: '/' }, { label: 'Sản phẩm' }],
+                }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(html).toContain('Xưởng Gốm Bùi Thu');
+    expect(html).toContain('Đăng xuất');
+    expect(html).toContain('Danh mục sản phẩm');
+    expect(html).toContain('aria-label="Breadcrumb"');
   });
 
   it('renders compact header variant for QR traceability pages', () => {

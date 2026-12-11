@@ -18,8 +18,10 @@ export interface PortalShellProps {
 
 const portalNavLinkClass = ({ isActive }: { readonly isActive: boolean }) =>
   cn(
-    'flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors',
-    isActive ? 'bg-terracotta text-porcelain' : 'text-charcoal hover:bg-brand-100',
+    'flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors',
+    isActive
+      ? 'bg-terracotta text-porcelain shadow-xs'
+      : 'text-charcoal/85 hover:bg-terracotta/10 hover:text-charcoal',
   );
 
 export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps) {
@@ -57,7 +59,7 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
             setDrawerOpen(false);
             void logout();
           }}
-          className="flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-kiln-red hover:bg-rose-50"
+          className="flex min-h-[44px] items-center gap-2 rounded-full px-4 text-left text-sm font-medium text-kiln-red hover:bg-rose-50"
         >
           <LogOut size={16} aria-hidden="true" />
           <span>Đăng xuất</span>
@@ -68,7 +70,7 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
 
   return (
     <div className="flex min-h-screen flex-col bg-porcelain text-charcoal">
-      <header className="sticky top-0 z-30 border-b border-brand-200 bg-surface">
+      <header className="sticky top-0 z-30 border-b border-terracotta/20 bg-surface/95 backdrop-blur-md">
         <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -76,7 +78,7 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
               aria-label="Mở thanh điều hướng"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((prev) => !prev)}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-brand-200 text-charcoal lg:hidden"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-terracotta/25 text-charcoal lg:hidden"
             >
               {drawerOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
@@ -95,7 +97,7 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
       </header>
 
       <div className="flex flex-1">
-        <aside className="hidden w-64 shrink-0 border-r border-brand-200 bg-surface p-4 lg:block">
+        <aside className="hidden w-64 shrink-0 border-r border-terracotta/15 bg-surface/80 p-4 lg:block">
           {sidebarContent}
         </aside>
 
