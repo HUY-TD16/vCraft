@@ -88,28 +88,15 @@ export default function RegisterBuyerPage() {
   });
 
   return (
-    <AuthSplitShell
-      mode="register"
-      eyebrow="Cổng đặt hàng mua sỉ B2B"
-      heading="Đặt gốm tận xưởng. Chốt giá minh bạch."
-      subheading="Tạo tài khoản Khách mua sỉ để gửi quy cách đặt chế tác, so sánh báo giá trực tiếp từ nhiều hộ Bát Tràng và theo dõi tiến độ từng phần việc."
-      artworkSrc="/cards/card-02.webp"
-      artworkAlt="Bộ bàn ăn gốm mộc vẽ tay Bát Tràng"
-      artworkCaption="LÔ #BT-02 • BÀN ĂN GỐM MỘC NUNG 1.280°C"
-    >
-      <div className="mb-6">
-        <h1 className="font-serif text-3xl font-semibold text-charcoal">
-          Đăng ký tài khoản Buyer
-        </h1>
-        <p className="mt-1.5 text-sm text-muted">
-          Dành cho doanh nghiệp, nhà hàng, khách sạn và đối tác đặt gốm số lượng lớn.
-        </p>
-      </div>
+    <AuthSplitShell mode="register">
+      <h1 className="mb-5 font-serif text-3xl font-semibold text-charcoal">
+        Đăng ký <span className="font-brand font-normal text-charcoal">vCraft</span>
+      </h1>
 
       {formError && (
         <div
           role="alert"
-          className="mb-5 rounded-xl border border-kiln-red/30 bg-rose-50 px-4 py-3 text-sm text-kiln-red"
+          className="mb-4 rounded-xl border border-kiln-red/30 bg-rose-50 px-4 py-3 text-sm text-kiln-red"
         >
           {formError}
         </div>
@@ -121,20 +108,19 @@ export default function RegisterBuyerPage() {
           setFormError(null);
           registerMutation.mutate(values);
         })}
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-3.5"
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3.5 sm:grid-cols-2">
           <FormField
             label="Tên đăng nhập"
             htmlFor="reg-username"
             required
-            hint="4–32 ký tự (a-z, 0-9, ., _)."
             error={errors.username?.message}
           >
             <Input
               id="reg-username"
               autoComplete="username"
-              placeholder="VD: buyer_an_nam"
+              placeholder="buyer_an_nam"
               hasError={Boolean(errors.username)}
               {...register('username')}
             />
@@ -143,14 +129,13 @@ export default function RegisterBuyerPage() {
           <FormField
             label="Số điện thoại"
             htmlFor="reg-phone"
-            hint="Tùy chọn (VD: 0912345678)."
             error={errors.phone?.message}
           >
             <Input
               id="reg-phone"
               type="tel"
               autoComplete="tel"
-              placeholder="0912345678"
+              placeholder="0912345678 (tùy chọn)"
               hasError={Boolean(errors.phone)}
               {...register('phone')}
             />
@@ -166,7 +151,7 @@ export default function RegisterBuyerPage() {
           <Input
             id="reg-display-name"
             autoComplete="organization"
-            placeholder="VD: Công ty Gốm Sứ An Nam"
+            placeholder="Công ty Gốm Sứ An Nam"
             hasError={Boolean(errors.display_name)}
             {...register('display_name')}
           />
@@ -195,7 +180,11 @@ export default function RegisterBuyerPage() {
               onClick={() => setShowPassword((prev) => !prev)}
               className="absolute top-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-lg text-muted hover:text-charcoal"
             >
-              {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              {showPassword ? (
+                <EyeOff size={18} aria-hidden="true" />
+              ) : (
+                <Eye size={18} aria-hidden="true" />
+              )}
             </button>
           </div>
         </FormField>
@@ -216,27 +205,27 @@ export default function RegisterBuyerPage() {
           />
         </FormField>
 
-        <div className="flex flex-wrap gap-3 text-xs">
+        <div className="flex flex-wrap gap-2 text-xs">
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1',
+              'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5',
               hasMinLength
                 ? 'border-celadon/40 bg-emerald-50 font-medium text-celadon'
                 : 'border-brand-200 bg-porcelain text-muted',
             )}
           >
-            <Check size={13} aria-hidden="true" />
+            <Check size={12} aria-hidden="true" />
             Tối thiểu 12 ký tự
           </span>
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1',
+              'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5',
               passwordsMatch
                 ? 'border-celadon/40 bg-emerald-50 font-medium text-celadon'
                 : 'border-brand-200 bg-porcelain text-muted',
             )}
           >
-            <Check size={13} aria-hidden="true" />
+            <Check size={12} aria-hidden="true" />
             Khớp mật khẩu xác nhận
           </span>
         </div>
@@ -245,15 +234,15 @@ export default function RegisterBuyerPage() {
           type="submit"
           isLoading={registerMutation.isPending}
           loadingLabel="Đang tạo tài khoản..."
-          className="mt-2 w-full rounded-full"
+          className="mt-1 w-full rounded-full"
         >
-          Tạo tài khoản Buyer
+          Đăng ký Buyer
         </Button>
       </form>
 
-      <p className="mt-6 border-t border-brand-200 pt-4 text-center text-sm text-muted">
+      <p className="mt-5 text-center text-sm text-muted">
         Đã có tài khoản?{' '}
-        <Link to="/login" className="font-medium text-terracotta hover:underline">
+        <Link to="/login" className="font-semibold text-terracotta hover:underline">
           Đăng nhập
         </Link>
       </p>

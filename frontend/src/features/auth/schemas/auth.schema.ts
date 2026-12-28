@@ -2,7 +2,7 @@ import type { FieldErrors, FieldValues, Resolver } from 'react-hook-form';
 import { z } from 'zod';
 
 const USERNAME_RE = /^[a-zA-Z0-9._]+$/;
-const VN_PHONE_RE = /^(0\d{9}|\+84\d{9})$/;
+const VN_PHONE_RE = /^0[0-9]{9,10}$/;
 
 export interface LoginFormValues {
   username: string;
@@ -40,7 +40,7 @@ export const registerBuyerSchema = z
       .trim()
       .max(20, 'Số điện thoại tối đa 20 ký tự.')
       .refine((value) => value === '' || VN_PHONE_RE.test(value), {
-        message: 'Số điện thoại không hợp lệ (VD: 0912345678 hoặc +84912345678).',
+        message: 'Số điện thoại không hợp lệ (10–11 chữ số bắt đầu bằng 0, VD: 0912345678).',
       }),
     password: z
       .string()

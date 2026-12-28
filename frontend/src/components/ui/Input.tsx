@@ -8,7 +8,7 @@ import { cn } from '@/lib/cn';
 
 function controlClass(hasError?: boolean, className?: string): string {
   return cn(
-    'w-full min-h-[44px] rounded-lg border bg-surface px-3.5 py-2 text-sm text-charcoal placeholder:text-muted/70 transition-colors focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-brand-50 disabled:opacity-70',
+    'w-full min-h-[44px] rounded-lg border bg-surface px-3.5 py-2 text-sm text-charcoal placeholder:text-muted/85 transition-colors focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-brand-50 disabled:opacity-70',
     hasError
       ? 'border-kiln-red focus:border-kiln-red focus:ring-kiln-red/20'
       : 'border-brand-300 focus:border-terracotta focus:ring-terracotta/20',

@@ -88,17 +88,17 @@ describe('auth schemas', () => {
 });
 
 describe('LoginPage & RegisterBuyerPage', () => {
-  it('renders LoginPage editorial layout, password toggle and link to /register', () => {
+  it('renders LoginPage collage layout, password toggle and link to /register', () => {
     const html = renderAuthPage(createElement(LoginPage));
-    expect(html).toContain('Đăng nhập hệ thống');
-    expect(html).toContain('Giữ lửa nghề. Rõ nguồn gốc.');
+    expect(html).toContain('Đăng nhập');
+    expect(html).toContain('vCraft');
     expect(html).toContain('aria-label="Hiện mật khẩu"');
     expect(html).toContain('href="/register"');
   });
 
-  it('renders RegisterBuyerPage editorial layout, password rules and link to /login', () => {
+  it('renders RegisterBuyerPage collage layout, password rules and link to /login', () => {
     const html = renderAuthPage(createElement(RegisterBuyerPage));
-    expect(html).toContain('Đăng ký tài khoản Buyer');
+    expect(html).toContain('Đăng ký');
     expect(html).toContain('Tối thiểu 12 ký tự');
     expect(html).toContain('Khớp mật khẩu xác nhận');
     expect(html).toContain('href="/login"');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Eye, EyeOff, Info } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { getDefaultRouteForRole, useAuth } from '@/app/providers/AuthProvider';
@@ -74,21 +74,10 @@ export default function LoginPage() {
   });
 
   return (
-    <AuthSplitShell
-      mode="login"
-      eyebrow="Làng gốm Bát Tràng • vCraft"
-      heading="Giữ lửa nghề. Rõ nguồn gốc."
-      subheading="Đăng nhập để theo dõi yêu cầu báo giá sỉ, quản lý lô gốm QR và điều phối đơn hàng cùng các hộ nghệ nhân."
-      artworkSrc="/cards/card-06.webp"
-      artworkAlt="Bộ trà cụ men ngọc Bát Tràng"
-      artworkCaption="LÔ #BT-06 • TRÀ CỤ MEN NGỌC CELADON"
-    >
-      <div className="mb-6">
-        <h1 className="font-serif text-3xl font-semibold text-charcoal">Đăng nhập hệ thống</h1>
-        <p className="mt-1.5 text-sm text-muted">
-          Sử dụng tên đăng nhập đã đăng ký hoặc tài khoản được Ban quản lý cấp.
-        </p>
-      </div>
+    <AuthSplitShell mode="login">
+      <h1 className="mb-6 font-serif text-3xl font-semibold text-charcoal">
+        Đăng nhập <span className="font-brand font-normal text-charcoal">vCraft</span>
+      </h1>
 
       {formError && (
         <div
@@ -116,7 +105,7 @@ export default function LoginPage() {
           <Input
             id="login-username"
             autoComplete="username"
-            placeholder="VD: buyer_an_nam"
+            placeholder="Nhập tên đăng nhập"
             hasError={Boolean(errors.username)}
             {...register('username')}
           />
@@ -145,7 +134,11 @@ export default function LoginPage() {
               onClick={() => setShowPassword((prev) => !prev)}
               className="absolute top-0 right-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-lg text-muted hover:text-charcoal"
             >
-              {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              {showPassword ? (
+                <EyeOff size={18} aria-hidden="true" />
+              ) : (
+                <Eye size={18} aria-hidden="true" />
+              )}
             </button>
           </div>
         </FormField>
@@ -160,18 +153,10 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-cobalt/20 bg-porcelain px-4 py-3 text-xs leading-relaxed text-muted">
-        <Info size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-cobalt" />
-        <p>
-          Hộ nghệ nhân lần đầu đăng nhập bằng mật khẩu tạm sẽ được chuyển tự động sang bước đổi mật
-          khẩu bảo mật.
-        </p>
-      </div>
-
-      <p className="mt-6 border-t border-brand-200 pt-4 text-center text-sm text-muted">
+      <p className="mt-6 text-center text-sm text-muted">
         Chưa có tài khoản mua sỉ?{' '}
-        <Link to="/register" className="font-medium text-terracotta hover:underline">
-          Đăng ký Buyer ngay
+        <Link to="/register" className="font-semibold text-terracotta hover:underline">
+          Đăng ký Buyer
         </Link>
       </p>
     </AuthSplitShell>

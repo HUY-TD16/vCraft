@@ -1,127 +1,110 @@
 import type { ReactNode } from 'react';
-import { QrCode, ShieldCheck, Store } from 'lucide-react';
 import { Link } from 'react-router';
+import { SiteHeader } from '@/components/shared/SiteHeader';
 import { cn } from '@/lib/cn';
 
 export interface AuthSplitShellProps {
   readonly mode: 'login' | 'register';
-  readonly eyebrow: string;
-  readonly heading: string;
-  readonly subheading: string;
-  readonly artworkSrc: string;
-  readonly artworkAlt: string;
-  readonly artworkCaption: string;
   readonly children: ReactNode;
 }
 
-const HIGHLIGHTS = [
-  {
-    icon: QrCode,
-    title: 'Truy xuất nguồn gốc QR',
-    detail: 'Minh bạch nhật ký công đoạn từ đất mộc đến khi ra lò.',
-  },
-  {
-    icon: Store,
-    title: 'Kết nối trực tiếp xưởng Bát Tràng',
-    detail: 'Nhận báo giá sỉ rõ đơn giá, số lượng và hạn bàn giao.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Phiên làm việc an toàn',
-    detail: 'Xác thực cookie bảo mật và phân quyền chặt theo vai trò.',
-  },
+const COLLAGE_CARDS = [
+  { src: '/cards/card-01.webp', alt: 'Tam Đa Phúc Lộc Thọ Bát Tràng', className: 'h-48 sm:h-56' },
+  { src: '/cards/card-02.webp', alt: 'Bàn ăn gốm mộc vẽ tay', className: 'h-60 sm:h-72' },
+  { src: '/cards/card-03.webp', alt: 'Đĩa cảnh Thuận Buồm men lam', className: 'h-52 sm:h-64' },
+  { src: '/cards/card-04.webp', alt: 'Bộ ba bình hút lộc Bát Tràng', className: 'h-64 sm:h-72' },
+  { src: '/cards/card-05.webp', alt: 'Đồ thờ men rạn cổ', className: 'h-48 sm:h-56' },
+  { src: '/cards/card-06.webp', alt: 'Trà cụ men ngọc Celadon', className: 'h-56 sm:h-64' },
 ] as const;
 
-export function AuthSplitShell({
-  mode,
-  eyebrow,
-  heading,
-  subheading,
-  artworkSrc,
-  artworkAlt,
-  artworkCaption,
-  children,
-}: AuthSplitShellProps) {
+export function AuthSplitShell({ mode, children }: AuthSplitShellProps) {
   return (
-    <div className="mx-auto max-w-6xl py-4 sm:py-8">
-      <div className="grid overflow-hidden rounded-3xl border border-terracotta/20 bg-surface shadow-[0_24px_64px_rgba(43,38,35,0.1)] lg:grid-cols-12">
-        <aside className="relative hidden flex-col justify-between overflow-hidden bg-navy-marble p-8 text-porcelain lg:col-span-5 lg:flex xl:p-10">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-terracotta-accent/25 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-20 h-64 w-64 rounded-full bg-celadon/20 blur-3xl"
-          />
-
-          <div className="relative z-10">
-            <span className="inline-flex items-center rounded-full border border-gold-warm/30 bg-porcelain/10 px-3 py-1 font-mono text-[11px] font-medium tracking-widest text-gold-warm uppercase">
-              {eyebrow}
-            </span>
-            <h2 className="mt-5 font-serif text-3xl leading-snug font-semibold text-porcelain">
-              {heading}
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-porcelain/75">{subheading}</p>
-          </div>
-
-          <figure className="relative z-10 my-7 overflow-hidden rounded-2xl border border-gold-warm/20 bg-kiln-dark/50">
+    <div className="relative flex min-h-screen flex-col overflow-hidden bg-navy-marble text-porcelain">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="grid h-full w-full grid-cols-2 gap-4 p-4 opacity-25 sm:grid-cols-3 lg:w-[68%] lg:gap-5 lg:p-6 lg:opacity-70">
+          <div className="flex flex-col gap-4 pt-12 lg:gap-5">
             <img
-              src={artworkSrc}
-              alt={artworkAlt}
-              className="h-52 w-full object-cover opacity-90 transition-transform duration-500 hover:scale-[1.03]"
+              src={COLLAGE_CARDS[0].src}
+              alt={COLLAGE_CARDS[0].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[0].className)}
             />
-            <figcaption className="border-t border-porcelain/10 bg-kiln-dark/70 px-4 py-2.5 font-mono text-[11px] tracking-wide text-porcelain/80">
-              {artworkCaption}
-            </figcaption>
-          </figure>
-
-          <ul className="relative z-10 flex flex-col gap-3.5">
-            {HIGHLIGHTS.map(({ icon: Icon, title, detail }) => (
-              <li key={title} className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-gold-warm/25 bg-porcelain/10 text-gold-warm">
-                  <Icon size={15} aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-porcelain">{title}</p>
-                  <p className="text-xs text-porcelain/65">{detail}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </aside>
-
-        <section className="flex flex-col justify-center p-6 sm:p-10 lg:col-span-7 xl:p-12">
-          <div className="mx-auto w-full max-w-md">
-            <div className="mb-7 flex rounded-full border border-terracotta/20 bg-porcelain p-1">
-              <Link
-                to="/login"
-                className={cn(
-                  'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
-                  mode === 'login'
-                    ? 'bg-terracotta text-porcelain shadow-xs'
-                    : 'text-charcoal/75 hover:text-charcoal',
-                )}
-              >
-                Đăng nhập
-              </Link>
-              <Link
-                to="/register"
-                className={cn(
-                  'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
-                  mode === 'register'
-                    ? 'bg-terracotta text-porcelain shadow-xs'
-                    : 'text-charcoal/75 hover:text-charcoal',
-                )}
-              >
-                Đăng ký Buyer
-              </Link>
-            </div>
-
-            {children}
+            <img
+              src={COLLAGE_CARDS[3].src}
+              alt={COLLAGE_CARDS[3].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[3].className)}
+            />
           </div>
-        </section>
+          <div className="flex flex-col gap-4 lg:gap-5">
+            <img
+              src={COLLAGE_CARDS[1].src}
+              alt={COLLAGE_CARDS[1].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[1].className)}
+            />
+            <img
+              src={COLLAGE_CARDS[4].src}
+              alt={COLLAGE_CARDS[4].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[4].className)}
+            />
+          </div>
+          <div className="hidden flex-col gap-4 pt-20 sm:flex lg:gap-5">
+            <img
+              src={COLLAGE_CARDS[2].src}
+              alt={COLLAGE_CARDS[2].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[2].className)}
+            />
+            <img
+              src={COLLAGE_CARDS[5].src}
+              alt={COLLAGE_CARDS[5].alt}
+              className={cn('w-full rounded-xl object-cover shadow-lg', COLLAGE_CARDS[5].className)}
+            />
+          </div>
+        </div>
+
+        <div className="absolute inset-0 bg-gradient-to-b from-navy-marble/90 via-navy-marble/35 to-navy-marble/95" />
+        <div className="absolute inset-0 bg-gradient-to-r from-navy-marble/35 via-navy-marble/45 to-navy-marble" />
       </div>
+
+      <SiteHeader dark />
+
+      <main className="relative z-10 mx-auto flex w-full max-w-[1380px] flex-1 items-center justify-center px-4 py-8 sm:px-6 lg:justify-between lg:gap-12 lg:px-10">
+        <div className="hidden max-w-md self-end pb-6 lg:block">
+          <p className="font-mono text-xs font-medium tracking-widest text-gold-warm uppercase">
+            Làng gốm Bát Tràng &bull; Truy xuất QR &amp; Mua sỉ
+          </p>
+          <p className="mt-2 font-serif text-3xl leading-snug text-porcelain">
+            Gốm Bát Tràng rõ nguồn gốc, trọn niềm tin.
+          </p>
+        </div>
+
+        <section className="w-full max-w-[440px] rounded-3xl bg-surface p-7 text-charcoal shadow-[0_28px_72px_rgba(0,0,0,0.45)] sm:p-9">
+          <div className="mb-7 flex rounded-full border border-terracotta/15 bg-porcelain p-1">
+            <Link
+              to="/login"
+              className={cn(
+                'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
+                mode === 'login'
+                  ? 'bg-terracotta text-porcelain shadow-xs'
+                  : 'text-charcoal/75 hover:text-charcoal',
+              )}
+            >
+              Đăng nhập
+            </Link>
+            <Link
+              to="/register"
+              className={cn(
+                'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
+                mode === 'register'
+                  ? 'bg-terracotta text-porcelain shadow-xs'
+                  : 'text-charcoal/75 hover:text-charcoal',
+              )}
+            >
+              Đăng ký Buyer
+            </Link>
+          </div>
+
+          {children}
+        </section>
+      </main>
     </div>
   );
 }
