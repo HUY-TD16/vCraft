@@ -2,6 +2,7 @@ import {
   Controller,
   Body,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
@@ -15,12 +16,21 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { z } from 'zod';
 import { Public, Roles, SessionLevels } from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor, TrustedActor } from '../../../../../common/application/types/contract-types';
 import { APP_CONFIG, type AppConfig } from '../../../../../common/config/app-config';
 import { BusinessRuleException } from '../../../../../common/domain/errors/business-rule.exception';
+import {
+  ApiDataResponse,
+  ApiImageResponse,
+  ApiProblemResponses,
+  ApiZodBody,
+  ApiZodParameters,
+} from '../../../../../common/http/swagger/api-contract.decorators';
 import { IDENTITY_CONTRACT, type IIdentityContract } from '../../../../identity/public/contracts/identity.contract';
 import { isImageContextType } from '../../../domain/value-objects/image-context';
 import { parseImageVariant } from '../../../domain/value-objects/image-variant';
@@ -32,15 +42,47 @@ import type { ImageSource } from '../../../application/dtos/media-use-case.dtos'
 import type { CreateUploadScopeUseCase } from '../../../application/use-cases/uploads/create-upload-scope.use-case';
 import type { UploadImageUseCase } from '../../../application/use-cases/uploads/upload-image.use-case';
 import { MediaUploadRateLimitGuard } from '../media-upload-rate-limit.guard';
-import { IMAGE_STORAGE, type ImageStorage } from '../../../application/ports/image-storage.port';
-import type { MediaUploadBodyDto } from '../dtos/media.dto';
+import {
+  IMAGE_STORAGE,
+  StorageObjectNotFoundError,
+  type ImageStorage,
+} from '../../../application/ports/image-storage.port';
+import {
+  CreateUploadScopeBodyDto,
+  CurrentImageParamsDto,
+  HistoryImageParamsDto,
+  MediaUploadBodyDto,
+  PendingImageParamsDto,
+  mediaContextTypeSchema,
+} from '../dtos/media.dto';
 import { toCreatedUploadScopeDto, toUploadedImageDto } from '../mappers/media.mapper';
 
+const positiveIdPattern = '^[1-9][0-9]{0,18}$';
+const imageContextEnum = ['workshop_profile', 'certificate', 'product', 'journal_entry'];
+const imageVariantEnum = ['thumbnail', 'display'];
+
+const uploadedImageResponseSchema = z.object({
+  image_id: z.string(),
+  context_type: mediaContextTypeSchema,
+  context_id: z.string().nullable(),
+  thumbnail_url: z.string(),
+  display_url: z.string(),
+  unattached_expires_at: z.string(),
+});
+
+const createdUploadScopeResponseSchema = z.object({
+  initial_workshop_key: z.string(),
+  expires_at: z.string(),
+});
+
 function requireId(value: string, field: string): string {
-  if (!/^\d+$/.test(value)) throw new BusinessRuleException('INVALID_INPUT', 'INVALID_INPUT', { field });
-  return value;
+  if (!/^[1-9][0-9]{0,18}$/.test(value) || BigInt(value) > 9_223_372_036_854_775_807n) {
+    throw new BusinessRuleException('INVALID_INPUT', 'INVALID_INPUT', { field });
+  }
+  return BigInt(value).toString();
 }
 
+@ApiTags('media')
 @Controller('media')
 @Roles('artisan', 'admin')
 @SessionLevels('normal')
@@ -55,10 +97,47 @@ export class MediaController {
 
   @Post('upload')
   @HttpCode(HttpStatus.CREATED)
+  @Header('Cache-Control', 'no-store')
   @UseGuards(MediaUploadRateLimitGuard)
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: IMAGE_LIMITS.maxFileBytes, files: 1, fields: 5, fieldSize: 4096, parts: 6 },
   }))
+  @ApiOperation({ summary: 'Tải lên và tối ưu một ảnh (320px/1600px WebP) theo ngữ cảnh' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    required: true,
+    schema: {
+      type: 'object',
+      required: ['file', 'context_type'],
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        context_type: { type: 'string', enum: imageContextEnum },
+        context_id: { type: 'string', pattern: positiveIdPattern, nullable: true },
+        target_workshop_id: { type: 'string', pattern: positiveIdPattern },
+        initial_workshop_key: { type: 'string', format: 'uuid' },
+      },
+    },
+  })
+  @ApiDataResponse(uploadedImageResponseSchema, { status: 201 })
+  @ApiProblemResponses(
+    'INVALID_INPUT',
+    'INVALID_IMAGE_FORMAT',
+    'AUTHENTICATION_REQUIRED',
+    'SESSION_EXPIRED',
+    'PERMISSION_DENIED',
+    'TEMP_PASSWORD_RESTRICTED',
+    'CSRF_INVALID',
+    'RESOURCE_NOT_FOUND',
+    'STORAGE_QUOTA_EXCEEDED',
+    'PAYLOAD_TOO_LARGE',
+    'UNSUPPORTED_MEDIA_TYPE',
+    'UPLOAD_SCOPE_UNAVAILABLE',
+    'RATE_LIMIT_EXCEEDED',
+    'SECURITY_SERVICE_UNAVAILABLE',
+    'STORAGE_CAPACITY_LOW',
+    'IMAGE_PROCESSING_UNAVAILABLE',
+    'INTERNAL_SERVER_ERROR',
+  )
   async upload(
     @CurrentActor() actor: AuthenticatedActor,
     @UploadedFile() file: { buffer: Uint8Array } | undefined,
@@ -84,7 +163,7 @@ export class MediaController {
       }
       target = { kind: 'initial_scope', initialWorkshopKey };
     } else {
-      if (typeof body.target_workshop_id !== 'string') {
+      if (typeof body.target_workshop_id !== 'string' || body.target_workshop_id === '') {
         throw new BusinessRuleException('INVALID_INPUT', 'INVALID_INPUT', { field: 'target_workshop_id' });
       }
       target = { kind: 'workshop', workshopId: requireId(body.target_workshop_id, 'target_workshop_id') };
@@ -102,48 +181,109 @@ export class MediaController {
 
   @Public()
   @Get('current/:contextType/:contextId/images/:imageId/:variant')
+  @ApiOperation({ summary: 'Đọc ảnh hiện hành theo ngữ cảnh và quyền truy cập' })
+  @ApiZodParameters(CurrentImageParamsDto, 'path', {
+    type: 'object',
+    required: ['contextType', 'contextId', 'imageId', 'variant'],
+    properties: {
+      contextType: { type: 'string', enum: imageContextEnum },
+      contextId: { type: 'string', pattern: positiveIdPattern },
+      imageId: { type: 'string', pattern: positiveIdPattern },
+      variant: { type: 'string', enum: imageVariantEnum },
+    },
+  })
+  @ApiImageResponse()
+  @ApiProblemResponses(
+    'INVALID_INPUT',
+    'RESOURCE_NOT_FOUND',
+    'RATE_LIMIT_EXCEEDED',
+    'SECURITY_SERVICE_UNAVAILABLE',
+    'INTERNAL_SERVER_ERROR',
+  )
   async currentImage(
-    @Param('contextType') contextTypeRaw: string,
-    @Param('contextId') contextIdRaw: string,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: CurrentImageParamsDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    if (!isImageContextType(contextTypeRaw)) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
-    const contextType: ImageContextType = contextTypeRaw;
+    if (!isImageContextType(params.contextType)) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
+    const contextType: ImageContextType = params.contextType;
     const source: ImageSource = {
       kind: 'current',
       contextType,
-      contextId: requireId(contextIdRaw, 'context_id'),
-      imageId: requireId(imageIdRaw, 'image_id'),
+      contextId: requireId(params.contextId, 'context_id'),
+      imageId: requireId(params.imageId, 'image_id'),
     };
-    return this.streamImage(source, await this.optionalActor(request), variantRaw, response);
+    return this.streamImage(source, await this.optionalActor(request), params.variant, response);
   }
 
   @Get('pending/:imageId/:variant')
+  @ApiOperation({ summary: 'Đọc ảnh chờ gắn của chính người tải lên' })
+  @ApiZodParameters(PendingImageParamsDto, 'path', {
+    type: 'object',
+    required: ['imageId', 'variant'],
+    properties: {
+      imageId: { type: 'string', pattern: positiveIdPattern },
+      variant: { type: 'string', enum: imageVariantEnum },
+    },
+  })
+  @ApiImageResponse()
+  @ApiProblemResponses(
+    'INVALID_INPUT',
+    'AUTHENTICATION_REQUIRED',
+    'SESSION_EXPIRED',
+    'PERMISSION_DENIED',
+    'TEMP_PASSWORD_RESTRICTED',
+    'RESOURCE_NOT_FOUND',
+    'RATE_LIMIT_EXCEEDED',
+    'SECURITY_SERVICE_UNAVAILABLE',
+    'INTERNAL_SERVER_ERROR',
+  )
   async pendingImage(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: PendingImageParamsDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    return this.streamImage({ kind: 'pending', imageId: requireId(imageIdRaw, 'image_id') }, actor, variantRaw, response);
+    return this.streamImage(
+      { kind: 'pending', imageId: requireId(params.imageId, 'image_id') },
+      actor,
+      params.variant,
+      response,
+    );
   }
 
   @Get('history/:historyId/images/:imageId/:variant')
+  @ApiOperation({ summary: 'Đọc ảnh trong lịch sử sửa đổi nhật ký (chỉ Artisan chủ lô và Admin)' })
+  @ApiZodParameters(HistoryImageParamsDto, 'path', {
+    type: 'object',
+    required: ['historyId', 'imageId', 'variant'],
+    properties: {
+      historyId: { type: 'string', pattern: positiveIdPattern },
+      imageId: { type: 'string', pattern: positiveIdPattern },
+      variant: { type: 'string', enum: imageVariantEnum },
+    },
+  })
+  @ApiImageResponse()
+  @ApiProblemResponses(
+    'INVALID_INPUT',
+    'AUTHENTICATION_REQUIRED',
+    'SESSION_EXPIRED',
+    'PERMISSION_DENIED',
+    'TEMP_PASSWORD_RESTRICTED',
+    'RESOURCE_NOT_FOUND',
+    'RATE_LIMIT_EXCEEDED',
+    'SECURITY_SERVICE_UNAVAILABLE',
+    'INTERNAL_SERVER_ERROR',
+  )
   async historicalImage(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('historyId') historyIdRaw: string,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: HistoryImageParamsDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     return this.streamImage({
       kind: 'history',
-      historyId: requireId(historyIdRaw, 'history_id'),
-      imageId: requireId(imageIdRaw, 'image_id'),
-    }, actor, variantRaw, response);
+      historyId: requireId(params.historyId, 'history_id'),
+      imageId: requireId(params.imageId, 'image_id'),
+    }, actor, params.variant, response);
   }
 
   private async streamImage(
@@ -155,7 +295,15 @@ export class MediaController {
     const variant = parseImageVariant(variantRaw);
     if (variant === null) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
     const target = await this.getImage.execute({ actorOrNull: actor, source, variant });
-    const stream = await this.storage.read(target.key);
+    let stream;
+    try {
+      stream = await this.storage.read(target.key);
+    } catch (error) {
+      if (error instanceof StorageObjectNotFoundError) {
+        throw new BusinessRuleException('RESOURCE_NOT_FOUND');
+      }
+      throw error;
+    }
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     return new StreamableFile(stream, { type: target.contentType, length: Number(target.sizeBytes) });
@@ -170,6 +318,7 @@ export class MediaController {
   }
 }
 
+@ApiTags('media')
 @Controller('admin/workshop-upload-scopes')
 @Roles('admin')
 @SessionLevels('normal')
@@ -178,7 +327,23 @@ export class AdminWorkshopUploadScopesController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(@CurrentActor() actor: AuthenticatedActor) {
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Admin tạo phạm vi upload ảnh hồ sơ khởi tạo cho hộ mới (UC-03)' })
+  @ApiZodBody(CreateUploadScopeBodyDto)
+  @ApiDataResponse(createdUploadScopeResponseSchema, { status: 201 })
+  @ApiProblemResponses(
+    'INVALID_INPUT',
+    'AUTHENTICATION_REQUIRED',
+    'SESSION_EXPIRED',
+    'PERMISSION_DENIED',
+    'TEMP_PASSWORD_RESTRICTED',
+    'CSRF_INVALID',
+    'UPLOAD_SCOPE_LIMIT_EXCEEDED',
+    'RATE_LIMIT_EXCEEDED',
+    'SECURITY_SERVICE_UNAVAILABLE',
+    'INTERNAL_SERVER_ERROR',
+  )
+  async create(@CurrentActor() actor: AuthenticatedActor, @Body() _body: CreateUploadScopeBodyDto) {
     const result = await this.createScope.execute({ actor });
     return toCreatedUploadScopeDto(result);
   }

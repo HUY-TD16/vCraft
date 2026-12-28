@@ -444,9 +444,13 @@ describe.skipIf(!testUrl)('Media repositories on a migrated PostgreSQL test sche
     const actorFor = (account: { id: bigint }, workshop: { id: bigint }) => actorOf(account.id, workshop.id);
     const row = (id: string) => db.image.findUniqueOrThrow({ where: { id: BigInt(id) } });
 
-    async function journalHistory(workshopId: bigint, accountId: bigint) {
+    async function newJournalEntry(workshopId: bigint, accountId: bigint) {
       const batch = await db.batch.create({ data: { workshop_id: workshopId, name: 'Lô thử', qr_token: randomUUID().replaceAll('-', ''), status: 'draft' } });
-      const entry = await db.journalEntry.create({ data: { batch_id: batch.id, performed_by: accountId, stage: 'Nặn', performed_at: new Date() } });
+      return db.journalEntry.create({ data: { batch_id: batch.id, performed_by: accountId, stage: 'Nặn', performed_at: new Date() } });
+    }
+
+    async function journalHistory(workshopId: bigint, accountId: bigint) {
+      const entry = await newJournalEntry(workshopId, accountId);
       const history = await db.journalEditHistory.create({ data: {
         journal_entry_id: entry.id, edited_by: accountId, prev_stage: 'Nặn cũ', prev_performed_at: new Date(), edited_at: new Date(),
       } });
@@ -488,20 +492,22 @@ describe.skipIf(!testUrl)('Media repositories on a migrated PostgreSQL test sche
 
     it('markAttached / listAttachedIds / markDetached: cố định context_id, mốc hết hạn, thứ tự tăng dần', async () => {
       const { account, workshop } = await newWorkshop();
+      const [entry, otherEntry] = [await newJournalEntry(workshop.id, account.id), await newJournalEntry(workshop.id, account.id)];
+      const entryId = entry.id.toString();
       const [a, b, c] = [await image(workshop.id, account.id), await image(workshop.id, account.id), await image(workshop.id, account.id)];
-      await runner.run(tx => images.markAttached([c.id, a.id], '70', tx));
-      expect(await runner.run(tx => images.listAttachedIds('journal_entry', '70', tx))).toEqual([a.id, c.id]);
-      expect(await runner.run(tx => images.listAttachedIds('journal_entry', '71', tx))).toEqual([]);
-      expect(await runner.run(tx => images.listAttachedIds('product', '70', tx))).toEqual([]);
-      expect(await row(a.id)).toMatchObject({ is_attached: true, context_id: BigInt(70), unreferenced_at: null });
+      await runner.run(tx => images.markAttached([c.id, a.id], entryId, tx));
+      expect(await runner.run(tx => images.listAttachedIds('journal_entry', entryId, tx))).toEqual([a.id, c.id]);
+      expect(await runner.run(tx => images.listAttachedIds('journal_entry', otherEntry.id.toString(), tx))).toEqual([]);
+      expect(await runner.run(tx => images.listAttachedIds('product', entryId, tx))).toEqual([]);
+      expect(await row(a.id)).toMatchObject({ is_attached: true, context_id: entry.id, unreferenced_at: null });
       expect(await row(b.id)).toMatchObject({ is_attached: false, context_id: null });
 
       const at = new Date('2026-11-21T10:00:00.000Z');
       await runner.run(tx => images.markDetached([a.id], at, tx));
       const detached = await row(a.id);
-      expect(detached).toMatchObject({ is_attached: false, context_id: BigInt(70) });
+      expect(detached).toMatchObject({ is_attached: false, context_id: entry.id });
       expect(detached.unreferenced_at!.getTime()).toBe(at.getTime());
-      expect(await runner.run(tx => images.listAttachedIds('journal_entry', '70', tx))).toEqual([c.id]);
+      expect(await runner.run(tx => images.listAttachedIds('journal_entry', entryId, tx))).toEqual([c.id]);
     });
 
     it('lịch sử: addHistoryLinks ghi position theo thứ tự; findHistoryEntry và isReferencedByHistory đọc lại đúng', async () => {
@@ -558,16 +564,18 @@ describe.skipIf(!testUrl)('Media repositories on a migrated PostgreSQL test sche
 
     it('replaceImages thật: gắn, thay, gỡ; ảnh gỡ giữ context_id và có mốc hết hạn', async () => {
       const { account, workshop } = await newWorkshop();
+      const entry = await newJournalEntry(workshop.id, account.id);
+      const entryId = entry.id.toString();
       const [a, b, c] = [await image(workshop.id, account.id), await image(workshop.id, account.id), await image(workshop.id, account.id)];
       const replace = (ids: string[]) => runner.run(tx => service.replaceImages({
-        contextType: 'journal_entry', contextId: '70', workshopId: workshop.id.toString(), imageIds: ids, actor: actorFor(account, workshop),
+        contextType: 'journal_entry', contextId: entryId, workshopId: workshop.id.toString(), imageIds: ids, actor: actorFor(account, workshop),
       }, tx));
       await replace([a.id, b.id]);
       await replace([b.id, c.id]);
-      expect(await row(a.id)).toMatchObject({ is_attached: false, context_id: BigInt(70) });
+      expect(await row(a.id)).toMatchObject({ is_attached: false, context_id: entry.id });
       expect((await row(a.id)).unreferenced_at).toBeInstanceOf(Date);
       expect(await row(b.id)).toMatchObject({ is_attached: true, unreferenced_at: null });
-      expect(await row(c.id)).toMatchObject({ is_attached: true, context_id: BigInt(70) });
+      expect(await row(c.id)).toMatchObject({ is_attached: true, context_id: entry.id });
       // ảnh của hộ khác không gắn được
       const { account: otherAccount, workshop: otherWorkshop } = await newWorkshop();
       const foreign = await image(otherWorkshop.id, otherAccount.id);
@@ -576,15 +584,18 @@ describe.skipIf(!testUrl)('Media repositories on a migrated PostgreSQL test sche
 
     it('replaceImages song song trên cùng một đối tượng: kết quả luôn là một trong hai danh sách, không trộn lẫn', async () => {
       const { account, workshop } = await newWorkshop();
+      const entry = await newJournalEntry(workshop.id, account.id);
+      const entryId = entry.id.toString();
       const imgs = await Promise.all(Array.from({ length: 4 }, () => image(workshop.id, account.id)));
       const replace = (ids: string[]) => runner.run(tx => service.replaceImages({
-        contextType: 'journal_entry', contextId: '70', workshopId: workshop.id.toString(), imageIds: ids, actor: actorFor(account, workshop),
+        contextType: 'journal_entry', contextId: entryId, workshopId: workshop.id.toString(), imageIds: ids, actor: actorFor(account, workshop),
       }, tx));
       const listA = [imgs[0]!.id, imgs[1]!.id];
       const listB = [imgs[2]!.id, imgs[3]!.id];
+      const byNumericId = (left: string, right: string) => (BigInt(left) < BigInt(right) ? -1 : BigInt(left) > BigInt(right) ? 1 : 0);
       await Promise.all([replace(listA), replace(listB), replace(listA), replace(listB)]);
-      const final = await runner.run(tx => images.listAttachedIds('journal_entry', '70', tx));
-      expect([JSON.stringify([...listA].sort()), JSON.stringify([...listB].sort())]).toContain(JSON.stringify(final));
+      const final = await runner.run(tx => images.listAttachedIds('journal_entry', entryId, tx));
+      expect([JSON.stringify([...listA].sort(byNumericId)), JSON.stringify([...listB].sort(byNumericId))]).toContain(JSON.stringify(final));
     });
 
     it('retainHistoryImages thật: ghi lịch sử rồi đọc lại bằng getImageDto và GetImageUseCase', async () => {
@@ -611,16 +622,18 @@ describe.skipIf(!testUrl)('Media repositories on a migrated PostgreSQL test sche
 
     it('GetImageUseCase pending/current trên DB thật', async () => {
       const { account, workshop } = await newWorkshop();
+      const entry = await newJournalEntry(workshop.id, account.id);
+      const entryId = entry.id.toString();
       const img = await image(workshop.id, account.id);
       const actor = actorFor(account, workshop);
       expect((await getImage.execute({ actorOrNull: actor, variant: 'display', source: { kind: 'pending', imageId: img.id } })).key).toBe(img.displayKey);
       const stranger = await newWorkshop();
       expect(codeOf(await failure(getImage.execute({ actorOrNull: actorFor(stranger.account, stranger.workshop), variant: 'display', source: { kind: 'pending', imageId: img.id } })))).toBe('RESOURCE_NOT_FOUND');
       // sau khi gắn thì không còn là ảnh chờ
-      await runner.run(tx => service.replaceImages({ contextType: 'journal_entry', contextId: '70', workshopId: workshop.id.toString(), imageIds: [img.id], actor }, tx));
+      await runner.run(tx => service.replaceImages({ contextType: 'journal_entry', contextId: entryId, workshopId: workshop.id.toString(), imageIds: [img.id], actor }, tx));
       expect(codeOf(await failure(getImage.execute({ actorOrNull: actor, variant: 'display', source: { kind: 'pending', imageId: img.id } })))).toBe('RESOURCE_NOT_FOUND');
-      access.currentAllowed.add(`journal_entry:70:${img.id}:${account.id}`);
-      expect((await getImage.execute({ actorOrNull: actor, variant: 'thumbnail', source: { kind: 'current', contextType: 'journal_entry', contextId: '70', imageId: img.id } })).key).toBe(img.thumbnailKey);
+      access.currentAllowed.add(`journal_entry:${entryId}:${img.id}:${account.id}`);
+      expect((await getImage.execute({ actorOrNull: actor, variant: 'thumbnail', source: { kind: 'current', contextType: 'journal_entry', contextId: entryId, imageId: img.id } })).key).toBe(img.thumbnailKey);
       // pending hết 24 giờ: đẩy mốc về quá khứ
       const old = await image(workshop.id, account.id);
       await db.image.update({ where: { id: BigInt(old.id) }, data: { unreferenced_at: new Date(Date.now() - 25 * 3_600_000) } });

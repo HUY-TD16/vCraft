@@ -3,7 +3,7 @@ import type { TransactionContext } from '../../../../src/common/application/port
 import type { TrustedActor } from '../../../../src/common/application/types/contract-types';
 import { BusinessRuleException } from '../../../../src/common/domain/errors/business-rule.exception';
 import { MediaService } from '../../../../src/modules/media/application/services/media.service';
-import type { ImageContext } from '../../../../src/modules/media/public/contracts/media.contract';
+import type { ImageContext } from '../../../../src/modules/media/public';
 import {
   FakeImageAccessResolver, InMemoryImageRepository, InMemoryMediaDb, InMemoryQuotaRepository,
   InMemoryReservationRepository, InMemoryScopeRepository, InMemoryTransactionRunner, type FakeImage,

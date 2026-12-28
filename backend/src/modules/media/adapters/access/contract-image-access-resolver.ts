@@ -3,7 +3,15 @@ import { ModuleRef } from '@nestjs/core';
 import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
 import type { Id, TrustedActor } from '../../../../common/application/types/contract-types';
 import { CATALOG_CONTRACT, type ICatalogContract } from '../../../catalog/public/contracts/catalog.contract';
+import {
+  CATALOG_IMAGE_TARGET_CONTRACT,
+  type ICatalogImageTargetContract,
+} from '../../../catalog/public/contracts/catalog-image-target.contract';
 import { TRACEABILITY_CONTRACT, type ITraceabilityContract } from '../../../traceability/public/contracts/traceability.contract';
+import {
+  TRACEABILITY_IMAGE_TARGET_CONTRACT,
+  type ITraceabilityImageTargetContract,
+} from '../../../traceability/public/contracts/traceability-image-target.contract';
 import { WORKSHOP_CONTRACT, type IWorkshopContract } from '../../../workshops/public/contracts/workshop.contract';
 import type { ImageContextType } from '../../domain/value-objects/image-context';
 import type { ImageAccessResolver } from '../../application/ports/queries/image-access-resolver.port';
@@ -28,12 +36,29 @@ export class ContractImageAccessResolver implements ImageAccessResolver {
     input: { contextType: ImageContextType; contextId: Id; workshopId: Id },
     tx: TransactionContext,
   ): Promise<boolean> {
-    if (input.contextType !== 'workshop_profile' && input.contextType !== 'certificate') return false;
-    const workshops = this.getContract<IWorkshopContract>(WORKSHOP_CONTRACT);
-    if (!workshops) return false;
-    return workshops.canManageImageTarget({
-      contextType: input.contextType,
-      contextId: input.contextId,
+    if (input.contextType === 'workshop_profile' || input.contextType === 'certificate') {
+      const workshops = this.getContract<IWorkshopContract>(WORKSHOP_CONTRACT);
+      if (!workshops) return false;
+      return workshops.canManageImageTarget({
+        contextType: input.contextType,
+        contextId: input.contextId,
+        workshopId: input.workshopId,
+      }, tx);
+    }
+
+    if (input.contextType === 'product') {
+      const catalogTargets = this.getContract<ICatalogImageTargetContract>(CATALOG_IMAGE_TARGET_CONTRACT);
+      if (!catalogTargets) return false;
+      return catalogTargets.canManageProductImageTarget({
+        productId: input.contextId,
+        workshopId: input.workshopId,
+      }, tx);
+    }
+
+    const traceabilityTargets = this.getContract<ITraceabilityImageTargetContract>(TRACEABILITY_IMAGE_TARGET_CONTRACT);
+    if (!traceabilityTargets) return false;
+    return traceabilityTargets.canManageJournalImageTarget({
+      entryId: input.contextId,
       workshopId: input.workshopId,
     }, tx);
   }
