@@ -291,7 +291,7 @@ describe('Traceability application use cases', () => {
   it('serves Artisan/Admin batch reads and enforces their roles', async () => {
     const batch = makeBatch();
     const queryPort = {
-      findArtisanBatches: vi.fn(async () => [batch]),
+      findArtisanBatches: vi.fn(async () => ({ data: [batch], pagination })),
       findAdminBatches: vi.fn(async () => ({ data: [{ batch, workshop: { id: '7', name: 'Xưởng' } }], pagination })),
       findBatchById: vi.fn(async () => batch),
     } as unknown as ITraceabilityQueryPort;
@@ -300,8 +300,12 @@ describe('Traceability application use cases', () => {
       trace_url: null, published_at: null,
       created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
     };
-    expect((await new ListArtisanBatchesUseCase(txRunner, queryPort).execute({ actor: ARTISAN }))[0])
-      .toEqual(expectedDto);
+    const artisanPage = await new ListArtisanBatchesUseCase(txRunner, queryPort).execute({ actor: ARTISAN });
+    expect(artisanPage.data[0]).toEqual(expectedDto);
+    expect(artisanPage.pagination).toEqual(pagination);
+    expect(queryPort.findArtisanBatches).toHaveBeenCalledWith({
+      workshopId: '7', status: undefined, search: undefined, page: 1, limit: 20,
+    }, txRunner.contexts[0]);
     expect(await new GetArtisanBatchUseCase(txRunner, queryPort).execute({ actor: ARTISAN, batchId: '90' }))
       .toEqual(expectedDto);
     expect((await new ListAdminBatchesUseCase(txRunner, queryPort).execute({ actor: ADMIN })).data[0].workshop.name)

@@ -16,7 +16,9 @@ export interface ITraceabilityQueryPort {
     readonly workshopId: Id;
     readonly status?: BatchStatus;
     readonly search?: string;
-  }, tx: TransactionContext): Promise<readonly Batch[]>;
+    readonly page: number;
+    readonly limit: number;
+  }, tx: TransactionContext): Promise<PageResult<Batch>>;
   findAdminBatches(input: {
     readonly workshopId?: Id;
     readonly status?: BatchStatus;

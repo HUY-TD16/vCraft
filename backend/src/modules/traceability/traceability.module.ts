@@ -1,6 +1,7 @@
 import { Module, type DynamicModule, type ModuleMetadata, type Type } from '@nestjs/common';
 import { DatabaseModule } from '../../infrastructure/database/database.module';
 import { TRACEABILITY_CONTRACT, type ITraceabilityContract } from './public/contracts/traceability.contract';
+import { TRACEABILITY_IMAGE_TARGET_CONTRACT } from './public/contracts/traceability-image-target.contract';
 import { TRACEABILITY_APPLICATION_PROVIDERS } from './application/traceability-application.providers';
 import { TRACEABILITY_PERSISTENCE_PROVIDERS } from './adapters/persistence/traceability-persistence.providers';
 import { PrismaTraceabilityContractAdapter } from './adapters/persistence/queries/traceability-contract.adapter';
@@ -25,7 +26,7 @@ export class TraceabilityModule {
         implementation,
         { provide: TRACEABILITY_CONTRACT, useExisting: implementation },
       ],
-      exports: [TRACEABILITY_CONTRACT],
+      exports: [TRACEABILITY_CONTRACT, TRACEABILITY_IMAGE_TARGET_CONTRACT],
     };
   }
 }

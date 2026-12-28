@@ -15,16 +15,23 @@ import { findCurrentJournalImageIds } from './journal-entry-images.query';
 export class PrismaTraceabilityQueryAdapter implements ITraceabilityQueryPort {
   constructor(@Inject(PrismaTransactionRunner) private readonly runner: PrismaTransactionRunner) {}
 
-  async findArtisanBatches(input: { workshopId: Id; status?: BatchStatus; search?: string }, tx: TransactionContext): Promise<readonly Batch[]> {
-    const rows = await this.runner.getClient(tx).batch.findMany({
-      where: {
-        workshop_id: idToBigInt(input.workshopId),
-        ...(input.status ? { status: input.status } : {}),
-        ...(input.search ? { name: { contains: input.search, mode: 'insensitive' } } : {}),
-      },
-      orderBy: [{ updated_at: 'desc' }, { id: 'desc' }],
-    });
-    return rows.map(toBatchEntity);
+  async findArtisanBatches(input: { workshopId: Id; status?: BatchStatus; search?: string; page: number; limit: number }, tx: TransactionContext) {
+    const client = this.runner.getClient(tx);
+    const where = {
+      workshop_id: idToBigInt(input.workshopId),
+      ...(input.status ? { status: input.status } : {}),
+      ...(input.search ? { name: { contains: input.search, mode: 'insensitive' as const } } : {}),
+    };
+    const offset = toPrismaOffset(input);
+    const [total, rows] = await Promise.all([
+      client.batch.count({ where }),
+      client.batch.findMany({
+        where,
+        orderBy: [{ updated_at: 'desc' }, { id: 'desc' }],
+        ...offset,
+      }),
+    ]);
+    return createPageResult(rows.map(toBatchEntity), total, input);
   }
 
   async findAdminBatches(input: { workshopId?: Id; status?: BatchStatus; search?: string; page: number; limit: number }, tx: TransactionContext) {
