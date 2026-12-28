@@ -7,10 +7,20 @@ import type { Category } from '../../../domain/entities/category.entity';
 export const CATALOG_QUERY_PORT = Symbol('CATALOG_QUERY_PORT');
 
 export interface ICatalogQueryPort {
-  findCategories(input: CategoryQuery, tx: TransactionContext): Promise<readonly Category[]>;
-  listPublicProducts(input: Required<Pick<PublicProductQuery, 'page' | 'limit'>> & PublicProductQuery, tx: TransactionContext): Promise<PageResult<CatalogProductRecord>>;
+  findCategories(
+    input: Required<Pick<CategoryQuery, 'page' | 'limit'>> & CategoryQuery,
+    tx: TransactionContext,
+  ): Promise<PageResult<Category>>;
+  findCategoryStatus(categoryId: Id, tx: TransactionContext): Promise<{ readonly isActive: boolean } | null>;
+  listPublicProducts(
+    input: Required<Pick<PublicProductQuery, 'page' | 'limit'>> & PublicProductQuery,
+    tx: TransactionContext,
+  ): Promise<PageResult<CatalogProductRecord>>;
   findPublicProduct(productId: Id, tx: TransactionContext): Promise<CatalogProductRecord | null>;
-  listOwnProducts(input: OwnProductQuery & { readonly workshopId: Id }, tx: TransactionContext): Promise<readonly CatalogProductRecord[]>;
+  listOwnProducts(
+    input: Required<Pick<OwnProductQuery, 'page' | 'limit'>> & OwnProductQuery & { readonly workshopId: Id },
+    tx: TransactionContext,
+  ): Promise<PageResult<CatalogProductRecord>>;
   findOwnProduct(productId: Id, workshopId: Id, tx: TransactionContext): Promise<CatalogProductRecord | null>;
   /** Active workshops with at least one published product in a published batch for this category, sorted by ID. */
   findEligibleWorkshopIds(categoryId: Id, tx: TransactionContext): Promise<readonly Id[]>;

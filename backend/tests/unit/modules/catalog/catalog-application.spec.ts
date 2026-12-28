@@ -124,16 +124,23 @@ describe('Catalog application use cases', () => {
   });
 
   it('lists public active categories and requires Admin for the admin category query', async () => {
-    const queries = { findCategories: vi.fn().mockResolvedValue([category()]) } as unknown as ICatalogQueryPort;
+    const categoryPage = { data: [category()], pagination: { page: 1, limit: 20, total_records: 1, total_pages: 1 } };
+    const queries = { findCategories: vi.fn().mockResolvedValue(categoryPage) } as unknown as ICatalogQueryPort;
     const publicUseCase = new ListPublicCategoriesUseCase(memoryRunner({}), queries);
-    await expect(publicUseCase.execute()).resolves.toEqual([{ id: '7', name: 'Đồ gốm', is_active: true }]);
-    expect(queries.findCategories).toHaveBeenCalledWith({ isActive: true }, tx);
+    await expect(publicUseCase.execute()).resolves.toEqual({
+      data: [{ id: '7', name: 'Đồ gốm', is_active: true }],
+      pagination: categoryPage.pagination,
+    });
+    expect(queries.findCategories).toHaveBeenCalledWith({ isActive: true, page: 1, limit: 20 }, tx);
 
     const adminUseCase = new ListAdminCategoriesUseCase(memoryRunner({}), queries);
     await expect(adminUseCase.execute({ actor: artisan })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
-    await expect(adminUseCase.execute({ actor: admin, isActive: false, search: 'Đồ' }))
-      .resolves.toEqual([{ id: '7', name: 'Đồ gốm', is_active: true }]);
-    expect(queries.findCategories).toHaveBeenLastCalledWith({ isActive: false, search: 'Đồ' }, tx);
+    await expect(adminUseCase.execute({ actor: admin, isActive: false, search: 'Đồ', page: 2, limit: 10 }))
+      .resolves.toEqual({
+        data: [{ id: '7', name: 'Đồ gốm', is_active: true }],
+        pagination: categoryPage.pagination,
+      });
+    expect(queries.findCategories).toHaveBeenLastCalledWith({ isActive: false, search: 'Đồ', page: 2, limit: 10 }, tx);
   });
 
   it('creates a product only after category and batch checks and updates Media in the same transaction', async () => {
@@ -194,6 +201,33 @@ describe('Catalog application use cases', () => {
     expect(products.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Bình mới' }), tx);
   });
 
+  it('locks distinct batches in ascending numeric ID order when changing a draft product batch', async () => {
+    const current = product({ batch_id: '20' });
+    const products = {
+      lockById: vi.fn().mockResolvedValue(current),
+      update: vi.fn(async (value: Product) => value),
+    } as unknown as IProductRepository;
+    const queries = { findOwnProduct: vi.fn(async () => record(product({ batch_id: '5' }))) } as unknown as ICatalogQueryPort;
+    const lockOrder: string[] = [];
+    const assertBatch = vi.fn(async (input: { batchId: string }) => {
+      lockOrder.push(input.batchId);
+      return { id: input.batchId, workshopId: '30', status: 'draft' as const };
+    });
+    const traceability = { get: () => ({ assertBatch }) } as unknown as ITraceabilityContractResolver;
+    const useCase = new UpdateProductUseCase(memoryRunner({}), {} as ICategoryRepository, products, queries, traceability, mediaResolver());
+
+    await useCase.execute({
+      actor: artisan,
+      productId: current.id,
+      write: {
+        batchId: '5', categoryId: current.category_id, name: current.name,
+        price: current.price, description: null, imageIds: ['12'],
+      },
+      now: NOW,
+    });
+    expect(lockOrder).toEqual(['5', '20']);
+  });
+
   it('publishes only after validating the batch and current image set', async () => {
     const draft = product();
     const products = { lockById: vi.fn().mockResolvedValue(draft), update: vi.fn(async (value: Product) => value) } as unknown as IProductRepository;
@@ -219,10 +253,14 @@ describe('Catalog application use cases', () => {
       data: [publishedRecord],
       pagination: { page: 1, limit: 20, total_records: 1, total_pages: 1 },
     };
+    const ownPage = {
+      data: [record()],
+      pagination: { page: 1, limit: 20, total_records: 1, total_pages: 1 },
+    };
     const queries = {
       listPublicProducts: vi.fn().mockResolvedValue(publicPage),
       findPublicProduct: vi.fn().mockResolvedValue(publishedRecord),
-      listOwnProducts: vi.fn().mockResolvedValue([record()]),
+      listOwnProducts: vi.fn().mockResolvedValue(ownPage),
       findOwnProduct: vi.fn().mockResolvedValue(record()),
     } as unknown as ICatalogQueryPort;
     const media = mediaResolver();
@@ -237,10 +275,14 @@ describe('Catalog application use cases', () => {
       id: published.id, images: [{ id: '12' }], batch: { trace_url: '/api/v1/trace/qr-token' },
     });
     const listOwn = new ListArtisanProductsUseCase(memoryRunner({}), queries, media);
-    await expect(listOwn.execute({ actor: artisan })).resolves.toMatchObject([{ id: '11', status: 'draft', images: [{ id: '12' }] }]);
+    const ownResult = await listOwn.execute({ actor: artisan });
+    expect(ownResult.data).toMatchObject([{ id: '11', status: 'draft', images: [{ id: '12' }] }]);
+    expect(ownResult.pagination).toEqual(ownPage.pagination);
     const getOwn = new GetArtisanProductUseCase(memoryRunner({}), queries, media);
     await expect(getOwn.execute({ actor: artisan, productId: '11' })).resolves.toMatchObject({ id: '11', status: 'draft' });
-    expect(queries.listOwnProducts).toHaveBeenCalledWith({ workshopId: '30', status: undefined, categoryId: undefined, batchId: undefined, search: undefined }, tx);
+    expect(queries.listOwnProducts).toHaveBeenCalledWith({
+      workshopId: '30', status: undefined, categoryId: undefined, batchId: undefined, search: undefined, page: 1, limit: 20,
+    }, tx);
   });
 
   it('hides another artisan’s product as not found and leaves Media unchanged', async () => {

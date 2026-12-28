@@ -17,6 +17,9 @@ export class CatalogService implements ICatalogContract {
   constructor(@Inject(CATALOG_QUERY_PORT) private readonly queries: ICatalogQueryPort) {}
 
   async findEligibleWorkshopIds(input: { readonly categoryId: Id }, tx: TransactionContext): Promise<Id[]> {
+    const category = await this.queries.findCategoryStatus(input.categoryId, tx);
+    if (!category) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
+    if (!category.isActive) throw new BusinessRuleException('INVALID_STATE');
     const ids = await this.queries.findEligibleWorkshopIds(input.categoryId, tx);
     return [...new Set(ids)].sort(byNumericId);
   }
@@ -25,6 +28,8 @@ export class CatalogService implements ICatalogContract {
     input: { readonly categoryId: Id; readonly workshopIds: readonly Id[] },
     tx: TransactionContext,
   ): Promise<void> {
+    const category = await this.queries.findCategoryStatus(input.categoryId, tx);
+    if (!category || !category.isActive) throw new BusinessRuleException('INVALID_STATE');
     const eligible = await this.queries.areEligibleWorkshops(input, tx);
     if (!eligible) throw new BusinessRuleException('NO_ELIGIBLE_WORKSHOP');
   }
