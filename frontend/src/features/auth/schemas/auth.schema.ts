@@ -17,6 +17,12 @@ export interface RegisterBuyerFormValues {
   password_confirmation: string;
 }
 
+export interface ChangePasswordFormValues {
+  current_password: string;
+  new_password: string;
+  new_password_confirmation: string;
+}
+
 export const loginSchema = z.object({
   username: z.string().trim().min(1, 'Vui lòng nhập tên đăng nhập.'),
   password: z.string().min(1, 'Vui lòng nhập mật khẩu.'),
@@ -74,5 +80,30 @@ function createZodResolver<T extends FieldValues>(schema: z.ZodType<T>): Resolve
   };
 }
 
+export const changePasswordSchema = z
+  .object({
+    current_password: z
+      .string()
+      .min(12, 'Mật khẩu hiện tại phải có từ 12 đến 128 ký tự.')
+      .max(128, 'Mật khẩu hiện tại phải có từ 12 đến 128 ký tự.'),
+    new_password: z
+      .string()
+      .min(12, 'Mật khẩu mới phải có từ 12 đến 128 ký tự.')
+      .max(128, 'Mật khẩu mới phải có từ 12 đến 128 ký tự.'),
+    new_password_confirmation: z
+      .string()
+      .min(12, 'Vui lòng xác nhận mật khẩu mới (12–128 ký tự).')
+      .max(128, 'Vui lòng xác nhận mật khẩu mới (12–128 ký tự).'),
+  })
+  .refine((data) => data.new_password === data.new_password_confirmation, {
+    message: 'Mật khẩu xác nhận không khớp.',
+    path: ['new_password_confirmation'],
+  })
+  .refine((data) => data.new_password !== data.current_password, {
+    message: 'Mật khẩu mới phải khác mật khẩu hiện tại.',
+    path: ['new_password'],
+  });
+
 export const loginResolver = createZodResolver(loginSchema);
 export const registerBuyerResolver = createZodResolver(registerBuyerSchema);
+export const changePasswordResolver = createZodResolver(changePasswordSchema);

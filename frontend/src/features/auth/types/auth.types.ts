@@ -29,3 +29,21 @@ export interface RegisterBuyerResponse {
     readonly created_at: string;
   };
 }
+
+export interface ChangePasswordInput {
+  readonly current_password: string;
+  readonly new_password: string;
+  readonly new_password_confirmation: string;
+}
+
+export interface ChangeTempPasswordInput {
+  readonly current_temp_password: string;
+  readonly new_password: string;
+  readonly new_password_confirmation: string;
+}
+
+export interface ChangePasswordResponse {
+  readonly data: {
+    readonly reauthentication_required: boolean;
+  };
+}

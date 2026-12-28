@@ -4,7 +4,7 @@ import { SiteHeader } from '@/components/shared/SiteHeader';
 import { cn } from '@/lib/cn';
 
 export interface AuthSplitShellProps {
-  readonly mode: 'login' | 'register';
+  readonly mode: 'login' | 'register' | 'password';
   readonly children: ReactNode;
 }
 
@@ -77,30 +77,32 @@ export function AuthSplitShell({ mode, children }: AuthSplitShellProps) {
         </div>
 
         <section className="w-full max-w-[440px] rounded-3xl bg-surface p-7 text-charcoal shadow-[0_28px_72px_rgba(0,0,0,0.45)] sm:p-9">
-          <div className="mb-7 flex rounded-full border border-terracotta/15 bg-porcelain p-1">
-            <Link
-              to="/login"
-              className={cn(
-                'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
-                mode === 'login'
-                  ? 'bg-terracotta text-porcelain shadow-xs'
-                  : 'text-charcoal/75 hover:text-charcoal',
-              )}
-            >
-              Đăng nhập
-            </Link>
-            <Link
-              to="/register"
-              className={cn(
-                'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
-                mode === 'register'
-                  ? 'bg-terracotta text-porcelain shadow-xs'
-                  : 'text-charcoal/75 hover:text-charcoal',
-              )}
-            >
-              Đăng ký Buyer
-            </Link>
-          </div>
+          {mode !== 'password' && (
+            <div className="mb-7 flex rounded-full border border-terracotta/15 bg-porcelain p-1">
+              <Link
+                to="/login"
+                className={cn(
+                  'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
+                  mode === 'login'
+                    ? 'bg-terracotta text-porcelain shadow-xs'
+                    : 'text-charcoal/75 hover:text-charcoal',
+                )}
+              >
+                Đăng nhập
+              </Link>
+              <Link
+                to="/register"
+                className={cn(
+                  'flex min-h-[44px] flex-1 items-center justify-center rounded-full text-sm font-medium transition-colors',
+                  mode === 'register'
+                    ? 'bg-terracotta text-porcelain shadow-xs'
+                    : 'text-charcoal/75 hover:text-charcoal',
+                )}
+              >
+                Đăng ký Buyer
+              </Link>
+            </div>
+          )}
 
           {children}
         </section>

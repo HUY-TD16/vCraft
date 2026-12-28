@@ -3,11 +3,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { AuthContext, type AuthContextValue } from '../../src/app/providers/AuthProvider';
+import {
+  AuthContext,
+  type AuthContextValue,
+  type AuthUser,
+} from '../../src/app/providers/AuthProvider';
 import { ToastProvider } from '../../src/app/providers/ToastProvider';
+import ChangePasswordPage from '../../src/features/auth/pages/ChangePasswordPage';
 import LoginPage from '../../src/features/auth/pages/LoginPage';
 import RegisterBuyerPage from '../../src/features/auth/pages/RegisterBuyerPage';
-import { loginSchema, registerBuyerSchema } from '../../src/features/auth/schemas/auth.schema';
+import {
+  changePasswordSchema,
+  loginSchema,
+  registerBuyerSchema,
+} from '../../src/features/auth/schemas/auth.schema';
 
 const guestAuth: AuthContextValue = {
   user: null,
@@ -18,7 +27,10 @@ const guestAuth: AuthContextValue = {
   logout: vi.fn().mockResolvedValue(undefined),
 };
 
-function renderAuthPage(page: ReturnType<typeof createElement>): string {
+function renderAuthPage(
+  page: ReturnType<typeof createElement>,
+  user: AuthUser | null = null,
+): string {
   return renderToStaticMarkup(
     createElement(
       QueryClientProvider,
@@ -28,7 +40,7 @@ function renderAuthPage(page: ReturnType<typeof createElement>): string {
         null,
         createElement(
           AuthContext.Provider,
-          { value: guestAuth },
+          { value: { ...guestAuth, user } },
           createElement(MemoryRouter, null, page),
         ),
       ),
@@ -102,5 +114,45 @@ describe('LoginPage & RegisterBuyerPage', () => {
     expect(html).toContain('Tối thiểu 12 ký tự');
     expect(html).toContain('Khớp mật khẩu xác nhận');
     expect(html).toContain('href="/login"');
+  });
+
+  it('validates changePasswordSchema and renders ChangePasswordPage for normal and temp sessions', () => {
+    expect(
+      changePasswordSchema.safeParse({
+        current_password: 'OldPassword1234',
+        new_password: 'OldPassword1234',
+        new_password_confirmation: 'OldPassword1234',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      changePasswordSchema.safeParse({
+        current_password: 'OldPassword1234',
+        new_password: 'NewPassword5678',
+        new_password_confirmation: 'NewPassword5678',
+      }).success,
+    ).toBe(true);
+
+    const tempHtml = renderAuthPage(createElement(ChangePasswordPage), {
+      id: '201',
+      username: 'artisan_demo',
+      display_name: null,
+      role: 'artisan',
+      workshop_id: '301',
+      session_level: 'temp_password',
+    });
+    expect(tempHtml).toContain('Bắt buộc đổi mật khẩu lần đầu');
+    expect(tempHtml).toContain('Mật khẩu tạm hiện tại');
+
+    const normalHtml = renderAuthPage(createElement(ChangePasswordPage), {
+      id: '101',
+      username: 'buyer_demo',
+      display_name: 'Khách mẫu',
+      role: 'buyer',
+      workshop_id: null,
+      session_level: 'normal',
+    });
+    expect(normalHtml).toContain('Bảo mật tài khoản');
+    expect(normalHtml).toContain('Quay lại cổng làm việc');
   });
 });
