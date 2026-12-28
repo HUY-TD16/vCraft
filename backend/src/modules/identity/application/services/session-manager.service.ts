@@ -1,6 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service';
+import { PrismaTransactionRunner } from '../../../../infrastructure/database/transactions/prisma-transaction-runner';
+import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
 import { ServiceUnavailableException } from '../../../../common/application/errors/service-unavailable.exception';
 import type { AuthenticatedActor, Id, Role, SessionLevel } from '../../../../common/application/types/contract-types';
 import type {
@@ -18,7 +20,15 @@ export class SessionManagerService implements ISessionManager {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Optional() private readonly nowProvider: () => Date = () => new Date(),
+    @Optional() @Inject(PrismaTransactionRunner) private readonly runner?: PrismaTransactionRunner,
   ) {}
+
+  private client(tx?: TransactionContext) {
+    if (tx && this.runner) {
+      return this.runner.getClient(tx);
+    }
+    return this.prisma;
+  }
 
   generateToken(): string {
     return randomBytes(32).toString('hex');
@@ -28,7 +38,7 @@ export class SessionManagerService implements ISessionManager {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  async createSession(input: CreateSessionInput): Promise<CreatedSession> {
+  async createSession(input: CreateSessionInput, tx?: TransactionContext): Promise<CreatedSession> {
     try {
       const token = this.generateToken();
       const sessionHash = this.hashToken(token);
@@ -38,7 +48,7 @@ export class SessionManagerService implements ISessionManager {
       const expiresAt = new Date(now.getTime() + maxAge);
       const sessionId = randomUUID();
 
-      const created = await this.prisma.session.create({
+      const created = await this.client(tx).session.create({
         data: {
           id: sessionId,
           account_id: BigInt(input.accountId),
@@ -136,9 +146,9 @@ export class SessionManagerService implements ISessionManager {
     }
   }
 
-  async revokeAllForAccount(accountId: Id): Promise<number> {
+  async revokeAllForAccount(accountId: Id, tx?: TransactionContext): Promise<number> {
     try {
-      const result = await this.prisma.session.updateMany({
+      const result = await this.client(tx).session.updateMany({
         where: { account_id: BigInt(accountId), is_revoked: false },
         data: { is_revoked: true },
       });
