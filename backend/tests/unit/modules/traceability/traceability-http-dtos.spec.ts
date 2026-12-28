@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   AdminBatchQueryDto,
+  ArtisanBatchQueryDto,
+  BatchIdParamsDto,
   CreateBatchDto,
+  JournalEntryParamsDto,
+  JournalHistoryParamsDto,
   JournalWriteDto,
   PublishBatchDto,
+  QrTokenParamsDto,
 } from '../../../../src/modules/traceability/adapters/http/dtos/traceability.dto';
 
 describe('Traceability HTTP DTO schemas', () => {
@@ -25,11 +30,26 @@ describe('Traceability HTTP DTO schemas', () => {
     expect(JournalWriteDto.schema.safeParse({ ...valid, extra: true }).success).toBe(false);
   });
 
-  it('validates admin filters and pagination strictly', () => {
+  it('validates artisan and admin filters, pagination, and search length strictly', () => {
+    expect(ArtisanBatchQueryDto.schema.parse({ status: 'draft', page: '2', limit: '10' })).toEqual({
+      status: 'draft', page: 2, limit: 10,
+    });
+    expect(ArtisanBatchQueryDto.schema.safeParse({ search: 'a'.repeat(101) }).success).toBe(false);
     expect(AdminBatchQueryDto.schema.safeParse({ workshop_id: '27', status: 'draft', page: '2', limit: '10' }).success).toBe(true);
+    expect(AdminBatchQueryDto.schema.safeParse({ search: 'a'.repeat(101) }).success).toBe(false);
     expect(AdminBatchQueryDto.schema.safeParse({ status: 'unknown' }).success).toBe(false);
     expect(AdminBatchQueryDto.schema.safeParse({ page: '0' }).success).toBe(false);
     expect(PublishBatchDto.schema.safeParse({}).success).toBe(true);
     expect(PublishBatchDto.schema.safeParse({ force: true }).success).toBe(false);
+  });
+
+  it('validates path param DTOs strictly for positive bigint IDs and QR tokens', () => {
+    expect(BatchIdParamsDto.schema.safeParse({ id: '90' }).success).toBe(true);
+    expect(BatchIdParamsDto.schema.safeParse({ id: '0' }).success).toBe(false);
+    expect(JournalEntryParamsDto.schema.safeParse({ id: '90', entryId: '91' }).success).toBe(true);
+    expect(JournalEntryParamsDto.schema.safeParse({ id: '90', entryId: 'abc' }).success).toBe(false);
+    expect(JournalHistoryParamsDto.schema.safeParse({ id: '90', entryId: '91', historyId: '92' }).success).toBe(true);
+    expect(QrTokenParamsDto.schema.safeParse({ qrToken: 'abc_123-XYZ' }).success).toBe(true);
+    expect(QrTokenParamsDto.schema.safeParse({ qrToken: '   ' }).success).toBe(false);
   });
 });

@@ -1,15 +1,21 @@
 import type { TransactionRunner } from '../../../../common/application/ports/transaction-runner';
+import type { PageResult } from '../../../../common/application/types/pagination';
 import type { CategoryDto } from '../dtos/catalog-use-case.dtos';
+import { normalizeCatalogPagination } from '../helpers/catalog-pagination.helper';
 import { toCategoryDto } from '../mappers/catalog-view.mapper';
 import type { ICatalogQueryPort } from '../ports/queries/catalog-query.port';
 
 export class ListPublicCategoriesUseCase {
   constructor(private readonly txRunner: TransactionRunner, private readonly queries: ICatalogQueryPort) {}
 
-  async execute(): Promise<readonly CategoryDto[]> {
+  async execute(input: { readonly page?: number; readonly limit?: number } = {}): Promise<PageResult<CategoryDto>> {
+    const pagination = normalizeCatalogPagination(input.page, input.limit);
     return this.txRunner.run(async (tx) => {
-      const categories = await this.queries.findCategories({ isActive: true }, tx);
-      return Object.freeze(categories.map(toCategoryDto));
+      const result = await this.queries.findCategories({ isActive: true, ...pagination }, tx);
+      return Object.freeze({
+        data: Object.freeze(result.data.map(toCategoryDto)),
+        pagination: result.pagination,
+      });
     });
   }
 }

@@ -8,6 +8,7 @@ import {
   ProductCreateDto,
   ProductStatusDto,
   ProductUpdateDto,
+  PublicCategoryQueryDto,
   PublicProductQueryDto,
 } from '../../../../src/modules/catalog/adapters/http/dtos/catalog.dto';
 import { toCategoryCreateInput, toCategoryUpdateInput, toProductWriteCommand } from '../../../../src/modules/catalog/adapters/http/mappers/catalog-http.mapper';
@@ -21,8 +22,14 @@ describe('Catalog HTTP DTO schemas', () => {
     expect(CategoryUpdateDto.schema.safeParse({ name: 'Bình', is_active: 'false' }).success).toBe(false);
   });
 
-  it('converts admin category query filters and rejects extra query fields', () => {
-    expect(AdminCategoryQueryDto.schema.parse({ is_active: 'false', search: 'Bát' })).toEqual({ is_active: false, search: 'Bát' });
+  it('converts admin and public category query filters with pagination and rejects extra query fields', () => {
+    expect(PublicCategoryQueryDto.schema.parse({ page: '2', limit: '15' })).toEqual({ page: 2, limit: 15 });
+    expect(AdminCategoryQueryDto.schema.parse({ is_active: 'false', search: 'Bát', page: '2', limit: '10' })).toEqual({
+      is_active: false, search: 'Bát', page: 2, limit: 10,
+    });
+    expect(AdminCategoryQueryDto.schema.parse({ is_active: 'false', search: 'Bát' })).toEqual({
+      is_active: false, search: 'Bát', page: 1, limit: 20,
+    });
     expect(AdminCategoryQueryDto.schema.safeParse({ is_active: '0' }).success).toBe(false);
     expect(AdminCategoryQueryDto.schema.safeParse({ extra: '1' }).success).toBe(false);
   });
@@ -31,6 +38,7 @@ describe('Catalog HTTP DTO schemas', () => {
     const maxId = '9223372036854775807';
     expect(CatalogIdParamsDto.schema.safeParse({ id: maxId }).success).toBe(true);
     expect(CatalogIdParamsDto.schema.safeParse({ id: '0' }).success).toBe(false);
+    expect(CatalogIdParamsDto.schema.safeParse({ id: 'abc' }).success).toBe(false);
     expect(CatalogIdParamsDto.schema.safeParse({ id: '9223372036854775808' }).success).toBe(false);
     expect(PublicProductQueryDto.schema.parse({ category_id: '3', page: '2', limit: '10' })).toEqual({
       category_id: '3', page: 2, limit: 10,
@@ -54,7 +62,10 @@ describe('Catalog HTTP DTO schemas', () => {
     expect(ProductUpdateDto.schema.safeParse({ ...body, image_ids: undefined }).success).toBe(false);
     expect(ProductStatusDto.schema.safeParse({ status: 'published' }).success).toBe(true);
     expect(ProductStatusDto.schema.safeParse({ status: 'draft' }).success).toBe(false);
-    expect(ArtisanProductQueryDto.schema.safeParse({ status: 'hidden', category_id: '2' }).success).toBe(true);
+    expect(ArtisanProductQueryDto.schema.parse({ status: 'hidden', category_id: '2', page: '3', limit: '15' })).toEqual({
+      status: 'hidden', category_id: '2', page: 3, limit: 15,
+    });
+    expect(ArtisanProductQueryDto.schema.safeParse({ search: 'a'.repeat(101) }).success).toBe(false);
     expect(ArtisanProductQueryDto.schema.safeParse({ status: 'removed' }).success).toBe(false);
   });
 

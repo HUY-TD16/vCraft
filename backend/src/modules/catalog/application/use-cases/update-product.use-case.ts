@@ -34,14 +34,39 @@ export class UpdateProductUseCase {
       }
 
       const traceability = this.traceability.get();
-      const selectedBatch = await traceability.assertBatch({
-        batchId: input.write.batchId,
-        workshopId,
-        requirePublished: false,
-      }, tx);
-      const currentBatch = input.write.batchId === current.batch_id
-        ? selectedBatch
-        : await traceability.assertBatch({ batchId: current.batch_id, workshopId, requirePublished: false }, tx);
+      // Lock distinct batches in ascending numeric ID order to prevent deadlocks when two updates swap batches.
+      let selectedBatch: Awaited<ReturnType<typeof traceability.assertBatch>>;
+      let currentBatch: Awaited<ReturnType<typeof traceability.assertBatch>>;
+      if (input.write.batchId === current.batch_id) {
+        selectedBatch = await traceability.assertBatch({
+          batchId: input.write.batchId,
+          workshopId,
+          requirePublished: false,
+        }, tx);
+        currentBatch = selectedBatch;
+      } else if (BigInt(current.batch_id) < BigInt(input.write.batchId)) {
+        currentBatch = await traceability.assertBatch({
+          batchId: current.batch_id,
+          workshopId,
+          requirePublished: false,
+        }, tx);
+        selectedBatch = await traceability.assertBatch({
+          batchId: input.write.batchId,
+          workshopId,
+          requirePublished: false,
+        }, tx);
+      } else {
+        selectedBatch = await traceability.assertBatch({
+          batchId: input.write.batchId,
+          workshopId,
+          requirePublished: false,
+        }, tx);
+        currentBatch = await traceability.assertBatch({
+          batchId: current.batch_id,
+          workshopId,
+          requirePublished: false,
+        }, tx);
+      }
 
       const updated = current.update({
         write: {

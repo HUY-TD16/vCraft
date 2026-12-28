@@ -1,6 +1,6 @@
 import { Module, type DynamicModule, type ModuleMetadata, type Type } from '@nestjs/common';
 import { DatabaseModule } from '../../infrastructure/database/database.module';
-import { CATALOG_CONTRACT, type ICatalogContract } from './public';
+import { CATALOG_CONTRACT, CATALOG_IMAGE_TARGET_CONTRACT, type ICatalogContract } from './public';
 import { CATALOG_PERSISTENCE_PROVIDERS } from './adapters/persistence/catalog-persistence.providers';
 import {
   AdminCatalogCategoriesController, ArtisanCatalogProductsController, PublicCatalogController,
@@ -29,7 +29,7 @@ export class CatalogModule {
         implementation,
         { provide: CATALOG_CONTRACT, useExisting: implementation },
       ],
-      exports: [CATALOG_CONTRACT],
+      exports: [CATALOG_CONTRACT, CATALOG_IMAGE_TARGET_CONTRACT],
     };
   }
 }

@@ -65,6 +65,8 @@ export interface OwnProductDto extends Omit<PublicProductDto, 'batch'> {
 export interface CategoryQuery {
   readonly isActive?: boolean;
   readonly search?: string;
+  readonly page?: number;
+  readonly limit?: number;
 }
 
 export interface PublicProductQuery {
@@ -79,6 +81,8 @@ export interface OwnProductQuery {
   readonly categoryId?: Id;
   readonly batchId?: Id;
   readonly search?: string;
+  readonly page?: number;
+  readonly limit?: number;
 }
 
 export interface ProductWriteCommand {

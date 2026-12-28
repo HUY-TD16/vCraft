@@ -5,10 +5,11 @@ import type { Id, TrustedActor } from '../../../../../common/application/types/c
 import { BusinessRuleException } from '../../../../../common/domain/errors/business-rule.exception';
 import { PrismaTransactionRunner } from '../../../../../infrastructure/database/transactions/prisma-transaction-runner';
 import type { ITraceabilityContract } from '../../../public/contracts/traceability.contract';
+import type { ITraceabilityImageTargetContract } from '../../../public/contracts/traceability-image-target.contract';
 import { bigintToId, idToBigInt, toBatchStatus } from '../mappers/traceability-persistence.mapper';
 
 @Injectable()
-export class PrismaTraceabilityContractAdapter implements ITraceabilityContract {
+export class PrismaTraceabilityContractAdapter implements ITraceabilityContract, ITraceabilityImageTargetContract {
   constructor(@Inject(PrismaTransactionRunner) private readonly runner: PrismaTransactionRunner) {}
 
   async assertBatch(input: { batchId: Id; workshopId: Id; requirePublished: boolean }, tx: TransactionContext) {
@@ -80,5 +81,24 @@ export class PrismaTraceabilityContractAdapter implements ITraceabilityContract 
     const isOwnerOrAdmin = input.actorOrNull?.role === 'admin'
       || (input.actorOrNull?.role === 'artisan' && input.actorOrNull.workshopId === bigintToId(entry.batch.workshop_id));
     return { canRead: !!linked && (entry.batch.status === 'published' || isOwnerOrAdmin) };
+  }
+
+  async canManageJournalImageTarget(
+    input: { readonly entryId: Id; readonly workshopId: Id },
+    tx: TransactionContext,
+  ): Promise<boolean> {
+    let entryId: bigint;
+    let workshopId: bigint;
+    try {
+      entryId = idToBigInt(input.entryId);
+      workshopId = idToBigInt(input.workshopId);
+    } catch {
+      return false;
+    }
+    const row = await this.runner.getClient(tx).journalEntry.findFirst({
+      where: { id: entryId, batch: { workshop_id: workshopId } },
+      select: { id: true },
+    });
+    return row !== null;
   }
 }

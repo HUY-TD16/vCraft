@@ -80,7 +80,7 @@ describe.skipIf(!testUrl)('Catalog persistence and contract adapters on PostgreS
   async function newProduct(input: { workshopId: bigint; batchId: bigint; categoryId: bigint; status?: 'draft' | 'published' | 'hidden' }) {
     const status = input.status ?? 'draft';
     const product = Product.reconstitute({
-      id: '1', workshop_id: input.workshopId.toString(), batch_id: input.batchId.toString(), category_id: input.categoryId.toString(),
+      id: '9223372036854775807', workshop_id: input.workshopId.toString(), batch_id: input.batchId.toString(), category_id: input.categoryId.toString(),
       name: `Product ${randomUUID().slice(0, 8)}`, price: 12_500, description: null, status,
       published_at: status === 'draft' ? null : NOW, created_at: NOW, updated_at: NOW, image_ids: [],
     });
@@ -162,12 +162,14 @@ describe.skipIf(!testUrl)('Catalog persistence and contract adapters on PostgreS
     expect(updated).toMatchObject({ id: category.id, name: 'Renamed category', is_active: false });
     expect(await runner.run(tx => categories.lockById('9223372036854775807', tx))).toBeNull();
     expect(await runner.run(tx => categories.isReferenced(category.id, tx))).toBe(true);
-    expect(await runner.run(tx => queries.findCategories({ isActive: false, search: 'Renamed' }, tx)))
+    expect((await runner.run(tx => queries.findCategories({ isActive: false, search: 'Renamed', page: 1, limit: 10 }, tx))).data)
       .toEqual([expect.objectContaining({ id: category.id, name: 'Renamed category', is_active: false })]);
     await expect(runner.run(tx => categories.create(Category.reconstitute({
-      id: '1', name: 'Renamed category', is_active: true, created_at: NOW, updated_at: NOW,
+      id: '9223372036854775807', name: 'Renamed category', is_active: true, created_at: NOW, updated_at: NOW,
     }), tx))).rejects.toMatchObject({ code: 'NAME_TAKEN' });
-    expect(product.id).not.toBe('1');
+    expect(product.id).toMatch(/^[1-9]\d*$/);
+    expect(product.id).not.toBe('9223372036854775807');
+    expect(await db.product.findUnique({ where: { id: BigInt(product.id) } })).not.toBeNull();
   });
 
   it('updates and deletes a locked draft product, scopes artisan filters, and deletes an unused category', async () => {
@@ -187,9 +189,11 @@ describe.skipIf(!testUrl)('Catalog persistence and contract adapters on PostgreS
       }), tx);
     });
     expect(saved).toMatchObject({ id: product.id, name: 'Updated draft', price: 22_000, description: 'Updated description' });
-    expect(await runner.run(tx => queries.listOwnProducts({
-      workshopId: workshop.id.toString(), status: 'draft', categoryId: category.id, batchId: batch.id.toString(), search: 'Updated',
-    }, tx))).toMatchObject([{ product: { id: product.id, name: 'Updated draft' } }]);
+    expect((await runner.run(tx => queries.listOwnProducts({
+      workshopId: workshop.id.toString(), status: 'draft', categoryId: category.id, batchId: batch.id.toString(), search: 'Updated', page: 1, limit: 10,
+    }, tx))).data).toMatchObject([{ product: { id: product.id, name: 'Updated draft' } }]);
+    expect(await runner.run(tx => queries.canManageProductImageTarget({ productId: product.id, workshopId: workshop.id.toString() }, tx))).toBe(true);
+    expect(await runner.run(tx => queries.canManageProductImageTarget({ productId: product.id, workshopId: '9223372036854775807' }, tx))).toBe(false);
     expect(await runner.run(tx => products.isReferenced(product.id, tx))).toBe(false);
     await runner.run(tx => products.delete(product.id, tx));
     expect(await runner.run(tx => products.lockById(product.id, tx))).toBeNull();
@@ -218,9 +222,18 @@ describe.skipIf(!testUrl)('Catalog persistence and contract adapters on PostgreS
     expect(await runner.run(tx => queries.findOwnProduct(privateProduct.id, second.workshop.id.toString(), tx))).toMatchObject({ product: { id: privateProduct.id } });
 
     expect(await runner.run(tx => contract.findEligibleWorkshopIds({ categoryId: category.id }, tx))).toEqual([first.workshop.id.toString()]);
+    await expect(runner.run(tx => contract.findEligibleWorkshopIds({ categoryId: '9223372036854775807' }, tx)))
+      .rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
     await expect(runner.run(tx => contract.assertEligibleWorkshops({ categoryId: category.id, workshopIds: [first.workshop.id.toString()] }, tx))).resolves.toBeUndefined();
     await expect(runner.run(tx => contract.assertEligibleWorkshops({ categoryId: category.id, workshopIds: [second.workshop.id.toString()] }, tx)))
       .rejects.toMatchObject({ code: 'NO_ELIGIBLE_WORKSHOP' });
+
+    await db.category.update({ where: { id: BigInt(category.id) }, data: { is_active: false } });
+    await expect(runner.run(tx => contract.findEligibleWorkshopIds({ categoryId: category.id }, tx)))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(runner.run(tx => contract.assertEligibleWorkshops({ categoryId: category.id, workshopIds: [first.workshop.id.toString()] }, tx)))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await db.category.update({ where: { id: BigInt(category.id) }, data: { is_active: true } });
 
     expect(await runner.run(tx => contract.getProductImageAccess({ productId: publicProduct.id, imageId: publicImage.id.toString(), actorOrNull: null }, tx)))
       .toEqual({ canRead: true });

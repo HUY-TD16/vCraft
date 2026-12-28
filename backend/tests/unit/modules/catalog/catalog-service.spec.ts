@@ -6,16 +6,44 @@ import type { ICatalogQueryPort } from '../../../../src/modules/catalog/applicat
 const tx = Object.freeze({}) as TransactionContext;
 
 describe('CatalogService public contract implementation', () => {
-  it('deduplicates and numerically sorts eligible workshop IDs', async () => {
-    const queries = { findEligibleWorkshopIds: vi.fn().mockResolvedValue(['10', '2', '10']) } as unknown as ICatalogQueryPort;
+  it('deduplicates and numerically sorts eligible workshop IDs for an active category', async () => {
+    const queries = {
+      findCategoryStatus: vi.fn().mockResolvedValue({ isActive: true }),
+      findEligibleWorkshopIds: vi.fn().mockResolvedValue(['10', '2', '10']),
+    } as unknown as ICatalogQueryPort;
     const service = new CatalogService(queries);
     await expect(service.findEligibleWorkshopIds({ categoryId: '5' }, tx)).resolves.toEqual(['2', '10']);
+    expect(queries.findCategoryStatus).toHaveBeenCalledWith('5', tx);
     expect(queries.findEligibleWorkshopIds).toHaveBeenCalledWith('5', tx);
   });
 
-  it('rejects a set containing an ineligible workshop with the documented error', async () => {
-    const queries = { areEligibleWorkshops: vi.fn().mockResolvedValue(false) } as unknown as ICatalogQueryPort;
+  it('rejects a missing or inactive category in findEligibleWorkshopIds', async () => {
+    const queries = {
+      findCategoryStatus: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ isActive: false }),
+      findEligibleWorkshopIds: vi.fn(),
+    } as unknown as ICatalogQueryPort;
     const service = new CatalogService(queries);
+
+    await expect(service.findEligibleWorkshopIds({ categoryId: '999' }, tx))
+      .rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+    await expect(service.findEligibleWorkshopIds({ categoryId: '5' }, tx))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(queries.findEligibleWorkshopIds).not.toHaveBeenCalled();
+  });
+
+  it('rejects an inactive/missing category or an ineligible workshop set in assertEligibleWorkshops', async () => {
+    const queries = {
+      findCategoryStatus: vi.fn()
+        .mockResolvedValueOnce({ isActive: false })
+        .mockResolvedValueOnce({ isActive: true }),
+      areEligibleWorkshops: vi.fn().mockResolvedValue(false),
+    } as unknown as ICatalogQueryPort;
+    const service = new CatalogService(queries);
+
+    await expect(service.assertEligibleWorkshops({ categoryId: '5', workshopIds: ['2'] }, tx))
+      .rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(queries.areEligibleWorkshops).not.toHaveBeenCalled();
+
     await expect(service.assertEligibleWorkshops({ categoryId: '5', workshopIds: ['2', '3'] }, tx))
       .rejects.toMatchObject({ code: 'NO_ELIGIBLE_WORKSHOP' });
     expect(queries.areEligibleWorkshops).toHaveBeenCalledWith({ categoryId: '5', workshopIds: ['2', '3'] }, tx);

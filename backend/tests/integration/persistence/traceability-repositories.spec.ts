@@ -63,7 +63,7 @@ describe.skipIf(!testUrl)('Traceability persistence adapters on PostgreSQL', () 
 
   async function newBatch(workshopId: bigint, name = 'Batch test') {
     const batch = Batch.reconstitute({
-      id: '1', workshop_id: workshopId.toString(), name, qr_token: randomUUID().replaceAll('-', ''),
+      id: '9223372036854775807', workshop_id: workshopId.toString(), name, qr_token: randomUUID().replaceAll('-', ''),
       status: 'draft', published_at: null, created_at: NOW, updated_at: NOW,
     });
     const saved = await runner.run(tx => batches.createDraft(batch, tx));
@@ -158,9 +158,10 @@ describe.skipIf(!testUrl)('Traceability persistence adapters on PostgreSQL', () 
       expect(locked?.name).toBe('Draft A');
       return batches.update(locked!.rename('Draft renamed', new Date('2026-12-01T10:00:00.000Z')), tx);
     });
-    expect(renamed.id).not.toBe('1');
+    expect(renamed.id).toMatch(/^[1-9]\d*$/);
+    expect(renamed.id).not.toBe('9223372036854775807');
     expect(renamed.name).toBe('Draft renamed');
-    expect(await runner.run(tx => queries.findArtisanBatches({ workshopId: workshop.id.toString() }, tx))).toEqual([renamed]);
+    expect((await runner.run(tx => queries.findArtisanBatches({ workshopId: workshop.id.toString(), page: 1, limit: 10 }, tx))).data).toEqual([renamed]);
     expect(await runner.run(tx => batches.lockById('9223372036854775807', tx))).toBeNull();
     expect(owner.role).toBe('artisan');
   });
@@ -247,6 +248,8 @@ describe.skipIf(!testUrl)('Traceability persistence adapters on PostgreSQL', () 
       editor: { id: owner.id.toString() },
     });
 
+    expect(await runner.run(tx => contract.canManageJournalImageTarget({ entryId: later.id, workshopId: workshop.id.toString() }, tx))).toBe(true);
+    expect(await runner.run(tx => contract.canManageJournalImageTarget({ entryId: later.id, workshopId: other.workshop.id.toString() }, tx))).toBe(false);
     expect(await runner.run(tx => contract.getJournalImageAccess({ entryId: later.id, imageId: laterImage.id.toString(), historyId: null, actorOrNull: null }, tx)))
       .toEqual({ canRead: true });
     expect(await runner.run(tx => contract.getJournalImageAccess({ entryId: earlier.id, imageId: earlierImage.id.toString(), historyId: null, actorOrNull: null }, tx)))
