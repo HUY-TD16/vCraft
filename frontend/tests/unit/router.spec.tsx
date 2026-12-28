@@ -53,7 +53,7 @@ describe('appRoutes', () => {
     expect(renderAppAt('/map')).toContain('SCR-PUB-02');
     expect(renderAppAt('/catalog')).toContain('SCR-PUB-05');
     expect(renderAppAt('/community')).toContain('SCR-PUB-08');
-    expect(renderAppAt('/login')).toContain('SCR-AUTH-01');
+    expect(renderAppAt('/login')).toContain('SUSPENSE_FALLBACK');
 
     const qrHtml = renderAppAt('/traceability/BT-01');
     expect(qrHtml).toContain('SCR-PUB-07');

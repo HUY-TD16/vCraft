@@ -1,13 +1,17 @@
+import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
 import { GuestOnlyRoute, ProtectedRoute } from '@/app/providers/ProtectedRoute';
 import { ComingSoonPage } from '@/components/shared/ComingSoonPage';
+
+const LoginPage = lazy(() => import('@/features/auth/pages/LoginPage'));
+const RegisterBuyerPage = lazy(() => import('@/features/auth/pages/RegisterBuyerPage'));
 
 export const authPublicRoutes: RouteObject[] = [
   {
     path: '/login',
     element: (
       <GuestOnlyRoute>
-        <ComingSoonPage screenCode="SCR-AUTH-01" title="Đăng nhập hệ thống" owner="Người A" />
+        <LoginPage />
       </GuestOnlyRoute>
     ),
   },
@@ -15,11 +19,7 @@ export const authPublicRoutes: RouteObject[] = [
     path: '/register',
     element: (
       <GuestOnlyRoute>
-        <ComingSoonPage
-          screenCode="SCR-AUTH-02"
-          title="Đăng ký tài khoản Buyer"
-          owner="Người A"
-        />
+        <RegisterBuyerPage />
       </GuestOnlyRoute>
     ),
   },
