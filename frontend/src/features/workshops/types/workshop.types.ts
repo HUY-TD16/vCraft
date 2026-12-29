@@ -151,10 +151,12 @@ export interface ChangeWorkshopStatusInput {
 }
 
 export interface UploadedImage {
-  readonly id: string;
-  readonly preview_url: string;
+  readonly image_id: string;
+  readonly context_type: string;
+  readonly context_id: string | null;
   readonly thumbnail_url: string;
   readonly display_url: string;
+  readonly unattached_expires_at: string;
 }
 
 export interface PublicWorkshopsListResponse {

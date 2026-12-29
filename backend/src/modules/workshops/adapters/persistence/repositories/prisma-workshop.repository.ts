@@ -3,6 +3,7 @@ import { Prisma } from '../../../../../generated/prisma/client';
 import { PrismaService } from '../../../../../infrastructure/database/prisma/prisma.service';
 import { PrismaTransactionRunner } from '../../../../../infrastructure/database/transactions/prisma-transaction-runner';
 import type { TransactionContext } from '../../../../../common/application/ports/transaction-runner';
+import { WorkshopProfileRules } from '../../../domain/entities/workshop.entity';
 import type { IWorkshopRepository } from '../../../application/ports/repositories/workshop.repository.port';
 
 @Injectable()
@@ -208,11 +209,8 @@ export class PrismaWorkshopRepository implements IWorkshopRepository {
       ...(params.search ? { name: { contains: params.search, mode: 'insensitive' } } : {}),
     };
 
-    const totalRecords = await db.workshop.count({ where });
-    const workshops = await db.workshop.findMany({
+    const candidates = await db.workshop.findMany({
       where,
-      skip: params.skip,
-      take: params.take,
       orderBy: { id: 'asc' },
       select: {
         id: true,
@@ -227,18 +225,24 @@ export class PrismaWorkshopRepository implements IWorkshopRepository {
       },
     });
 
-    const workshopIds = workshops.map(w => w.id);
-    const attachedImages = workshopIds.length > 0
+    const candidateIds = candidates.map(w => w.id);
+    const attachedImages = candidateIds.length > 0
       ? await db.image.findMany({
-          where: { context_type: 'workshop_profile', context_id: { in: workshopIds }, is_attached: true },
+          where: { context_type: 'workshop_profile', context_id: { in: candidateIds }, is_attached: true },
           select: { context_id: true },
         })
       : [];
 
+    const attachedContextIds = new Set(attachedImages.map(img => String(img.context_id)));
+    const publicWorkshops = candidates.filter(w => {
+      const hasImage = w.avatar_image_id !== null || attachedContextIds.has(String(w.id));
+      return WorkshopProfileRules.evaluateProfilePublicity(w, hasImage ? 1 : 0).isPublic;
+    });
+
     return {
-      workshops,
-      attachedContextIds: new Set(attachedImages.map(img => String(img.context_id))),
-      totalRecords,
+      workshops: publicWorkshops.slice(params.skip, params.skip + params.take),
+      attachedContextIds,
+      totalRecords: publicWorkshops.length,
     };
   }
 

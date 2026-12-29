@@ -33,7 +33,12 @@ import type { CreateUploadScopeUseCase } from '../../../application/use-cases/up
 import type { UploadImageUseCase } from '../../../application/use-cases/uploads/upload-image.use-case';
 import { MediaUploadRateLimitGuard } from '../media-upload-rate-limit.guard';
 import { IMAGE_STORAGE, type ImageStorage } from '../../../application/ports/image-storage.port';
-import type { MediaUploadBodyDto } from '../dtos/media.dto';
+import {
+  CurrentImageParamsDto,
+  HistoryImageParamsDto,
+  MediaUploadBodyDto,
+  PendingImageParamsDto,
+} from '../dtos/media.dto';
 import { toCreatedUploadScopeDto, toUploadedImageDto } from '../mappers/media.mapper';
 
 function requireId(value: string, field: string): string {
@@ -103,47 +108,41 @@ export class MediaController {
   @Public()
   @Get('current/:contextType/:contextId/images/:imageId/:variant')
   async currentImage(
-    @Param('contextType') contextTypeRaw: string,
-    @Param('contextId') contextIdRaw: string,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: CurrentImageParamsDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    if (!isImageContextType(contextTypeRaw)) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
-    const contextType: ImageContextType = contextTypeRaw;
+    if (!isImageContextType(params.contextType)) throw new BusinessRuleException('RESOURCE_NOT_FOUND');
+    const contextType: ImageContextType = params.contextType;
     const source: ImageSource = {
       kind: 'current',
       contextType,
-      contextId: requireId(contextIdRaw, 'context_id'),
-      imageId: requireId(imageIdRaw, 'image_id'),
+      contextId: requireId(params.contextId, 'context_id'),
+      imageId: requireId(params.imageId, 'image_id'),
     };
-    return this.streamImage(source, await this.optionalActor(request), variantRaw, response);
+    return this.streamImage(source, await this.optionalActor(request), params.variant, response);
   }
 
   @Get('pending/:imageId/:variant')
   async pendingImage(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: PendingImageParamsDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
-    return this.streamImage({ kind: 'pending', imageId: requireId(imageIdRaw, 'image_id') }, actor, variantRaw, response);
+    return this.streamImage({ kind: 'pending', imageId: requireId(params.imageId, 'image_id') }, actor, params.variant, response);
   }
 
   @Get('history/:historyId/images/:imageId/:variant')
   async historicalImage(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('historyId') historyIdRaw: string,
-    @Param('imageId') imageIdRaw: string,
-    @Param('variant') variantRaw: string,
+    @Param() params: HistoryImageParamsDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     return this.streamImage({
       kind: 'history',
-      historyId: requireId(historyIdRaw, 'history_id'),
-      imageId: requireId(imageIdRaw, 'image_id'),
-    }, actor, variantRaw, response);
+      historyId: requireId(params.historyId, 'history_id'),
+      imageId: requireId(params.imageId, 'image_id'),
+    }, actor, params.variant, response);
   }
 
   private async streamImage(

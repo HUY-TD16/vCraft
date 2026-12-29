@@ -223,8 +223,8 @@ export default function ArtisanProfilePage() {
         targetWorkshopId: workshop.id,
       });
       const added: EditableImage = {
-        id: res.data.id,
-        previewUrl: res.data.thumbnail_url || res.data.preview_url,
+        id: res.data.image_id,
+        previewUrl: res.data.thumbnail_url || res.data.display_url,
       };
       setImages((prev) => [...prev, added]);
       setAvatarImageId((prev) => prev ?? added.id);
@@ -271,8 +271,8 @@ export default function ArtisanProfilePage() {
         ...prev,
         {
           name: trimmedName,
-          image_id: res.data.id,
-          previewUrl: res.data.thumbnail_url || res.data.preview_url,
+          image_id: res.data.image_id,
+          previewUrl: res.data.thumbnail_url || res.data.display_url,
         },
       ]);
       setNewCertName('');

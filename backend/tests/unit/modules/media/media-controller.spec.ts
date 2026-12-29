@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedActor } from '../../../../src/common/application/types/contract-types';
 import { BusinessRuleException } from '../../../../src/common/domain/errors/business-rule.exception';
 import { MediaController, AdminWorkshopUploadScopesController } from '../../../../src/modules/media/adapters/http/controllers/media.controller';
+import {
+  MediaUploadBodyDto,
+  PendingImageParamsDto,
+} from '../../../../src/modules/media/adapters/http/dtos/media.dto';
+import { GlobalValidationPipe } from '../../../../src/common/http/pipes/global-validation.pipe';
 import type { GetImageUseCase } from '../../../../src/modules/media/application/use-cases/images/get-image.use-case';
 import type { CreateUploadScopeUseCase } from '../../../../src/modules/media/application/use-cases/uploads/create-upload-scope.use-case';
 import type { UploadImageUseCase } from '../../../../src/modules/media/application/use-cases/uploads/upload-image.use-case';
@@ -93,7 +98,7 @@ describe('Media HTTP controllers', () => {
 
   it('streams a pending image with secure response headers after authorization', async () => {
     const response = { setHeader: vi.fn() };
-    const result = await controller.pendingImage(artisan, '123', 'display', response as never);
+    const result = await controller.pendingImage(artisan, { imageId: '123', variant: 'display' }, response as never);
 
     expect(result).toBeInstanceOf(StreamableFile);
     expect(getImage.execute).toHaveBeenCalledWith({
@@ -106,23 +111,43 @@ describe('Media HTTP controllers', () => {
 
   it('streams public current images anonymously and hides invalid variants as not found', async () => {
     const response = { setHeader: vi.fn() };
-    await controller.currentImage('workshop_profile', '7', '123', 'thumbnail', { cookies: {} } as never, response as never);
+    await controller.currentImage(
+      { contextType: 'workshop_profile', contextId: '7', imageId: '123', variant: 'thumbnail' },
+      { cookies: {} } as never,
+      response as never,
+    );
     expect(getImage.execute).toHaveBeenCalledWith({
       actorOrNull: null,
       source: { kind: 'current', contextType: 'workshop_profile', contextId: '7', imageId: '123' },
       variant: 'thumbnail',
     });
 
-    await expect(controller.pendingImage(artisan, '123', 'original', response as never))
+    await expect(controller.pendingImage(artisan, { imageId: '123', variant: 'original' }, response as never))
       .rejects.toBeInstanceOf(BusinessRuleException);
   });
 
   it('passes history image identifiers and actor to the image use case', async () => {
     const response = { setHeader: vi.fn() };
-    await controller.historicalImage(artisan, '88', '123', 'thumbnail', response as never);
+    await controller.historicalImage(artisan, { historyId: '88', imageId: '123', variant: 'thumbnail' }, response as never);
 
     expect(getImage.execute).toHaveBeenCalledWith({
       actorOrNull: artisan, source: { kind: 'history', historyId: '88', imageId: '123' }, variant: 'thumbnail',
     });
+  });
+
+  it('validates upload body and image params via GlobalValidationPipe without throwing 500', () => {
+    const pipe = new GlobalValidationPipe();
+    expect(
+      pipe.transform(
+        { context_type: 'workshop_profile', target_workshop_id: '7' },
+        { type: 'body', metatype: MediaUploadBodyDto },
+      ),
+    ).toEqual({ context_type: 'workshop_profile', target_workshop_id: '7' });
+    expect(
+      pipe.transform(
+        { imageId: '123', variant: 'thumbnail' },
+        { type: 'param', metatype: PendingImageParamsDto },
+      ),
+    ).toEqual({ imageId: '123', variant: 'thumbnail' });
   });
 });
