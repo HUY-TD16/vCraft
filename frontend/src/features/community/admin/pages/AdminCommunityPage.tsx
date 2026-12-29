@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
+import {
+  EyeOff,
+  FilePenLine,
+  Globe,
+  Newspaper,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useToastContext } from '@/app/providers/ToastProvider';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Button } from '@/components/ui/Button';
@@ -89,11 +100,15 @@ export default function AdminCommunityPage() {
     handleSubmit,
     reset,
     setError,
+    watch,
     formState: { errors },
   } = useForm<NewsFormValues>({
     resolver: newsFormResolver,
     defaultValues: DEFAULT_FORM_VALUES,
   });
+
+  const titleValue = watch('title');
+  const contentValue = watch('content');
 
   const closeForm = () => {
     setFormOpen(false);
@@ -188,14 +203,20 @@ export default function AdminCommunityPage() {
       key: 'id',
       header: 'Mã',
       className: 'w-20',
-      render: (row) => <span className="font-mono text-xs text-muted">#{row.id}</span>,
+      render: (row) => (
+        <span className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs font-medium text-muted">
+          #{row.id}
+        </span>
+      ),
     },
     {
       key: 'title',
       header: 'Bài viết',
       render: (row) => (
         <div className="flex flex-col gap-1.5">
-          <span className="font-medium text-charcoal">{row.title}</span>
+          <span className="font-serif text-[15px] font-semibold leading-snug text-charcoal">
+            {row.title}
+          </span>
           <div>
             <NewsPostTypeBadge postType={row.post_type} />
           </div>
@@ -211,19 +232,25 @@ export default function AdminCommunityPage() {
     {
       key: 'time',
       header: 'Thời gian',
-      className: 'w-44',
+      className: 'w-48',
       render: (row) => (
-        <span className="text-xs text-muted">
-          {formatDateTimeVN(row.published_at ?? row.created_at)}
-        </span>
+        <div className="flex flex-col text-xs">
+          <span className="font-medium text-charcoal">
+            {formatDateTimeVN(row.published_at ?? row.created_at)}
+          </span>
+          <span className="text-muted">
+            {row.published_at ? 'Ngày công bố' : 'Ngày tạo bản nháp'}
+          </span>
+        </div>
       ),
     },
     {
       key: 'actions',
       header: 'Thao tác',
-      className: 'w-72 text-right',
+      className: 'w-80 text-right',
       render: (row) => {
-        const nextStatus: NewsPostStatus = row.status === 'published' ? 'draft' : 'published';
+        const isPublished = row.status === 'published';
+        const nextStatus: NewsPostStatus = isPublished ? 'draft' : 'published';
         return (
           <div className="flex flex-wrap justify-end gap-2">
             <Button
@@ -231,21 +258,33 @@ export default function AdminCommunityPage() {
               isLoading={togglingId === row.id}
               onClick={() => statusMutation.mutate({ id: row.id, status: nextStatus })}
             >
-              {row.status === 'published' ? 'Ẩn bài' : 'Công bố'}
+              {isPublished ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ẩn bài
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  Công bố
+                </>
+              )}
             </Button>
             <Button variant="secondary" onClick={() => openEdit(row)}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               Sửa
             </Button>
             <Button
               variant="destructive"
-              disabled={row.status !== 'draft'}
+              disabled={isPublished}
               title={
-                row.status !== 'draft'
+                isPublished
                   ? 'Chỉ có thể xóa bài ở trạng thái bản nháp'
                   : 'Xóa bài viết nháp'
               }
               onClick={() => setDeleting(row)}
             >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               Xóa
             </Button>
           </div>
@@ -256,6 +295,8 @@ export default function AdminCommunityPage() {
 
   const posts = data?.data ?? [];
   const pagination = data?.pagination;
+  const publishedOnPage = posts.filter((item) => item.status === 'published').length;
+  const draftOnPage = posts.length - publishedOnPage;
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -263,8 +304,14 @@ export default function AdminCommunityPage() {
     setPage(1);
   };
 
+  const clearSearch = () => {
+    setSearchInput('');
+    setSearchTerm('');
+    setPage(1);
+  };
+
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
         title="Quản lý tin tức cộng đồng"
         description="Soạn thảo, công bố hoặc ẩn các thông báo chính thức của Ban quản lý làng gốm Bát Tràng."
@@ -272,49 +319,111 @@ export default function AdminCommunityPage() {
           { label: 'Ban quản lý', to: '/admin/dashboard' },
           { label: 'Tin tức cộng đồng' },
         ]}
-        actions={<Button onClick={openCreate}>+ Tạo bài viết</Button>}
+        actions={
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            + Tạo bài viết
+          </Button>
+        }
       />
 
-      <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <Tabs
-          items={STATUS_TABS}
-          value={statusFilter}
-          onChange={(next) => {
-            setStatusFilter(next);
-            setPage(1);
-          }}
-        />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="flex items-center justify-between rounded-2xl border border-terracotta/15 bg-surface p-4 shadow-xs">
+          <div>
+            <p className="text-xs font-medium text-muted">Kết quả theo bộ lọc</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-charcoal">
+              {pagination ? pagination.total_records : '—'}
+            </p>
+          </div>
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-terracotta">
+            <Newspaper className="h-5 w-5" aria-hidden="true" />
+          </span>
+        </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <select
-            aria-label="Lọc theo loại bài viết"
-            value={typeFilter}
-            onChange={(event) => {
-              setTypeFilter(event.target.value as TypeFilter);
+        <div className="flex items-center justify-between rounded-2xl border border-emerald-200/80 bg-surface p-4 shadow-xs">
+          <div>
+            <p className="text-xs font-medium text-muted">Đã công bố (trang này)</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-emerald-900">
+              {isPending ? '—' : publishedOnPage}
+            </p>
+          </div>
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+            <Globe className="h-5 w-5" aria-hidden="true" />
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl border border-stone-200 bg-surface p-4 shadow-xs">
+          <div>
+            <p className="text-xs font-medium text-muted">Bản nháp (trang này)</p>
+            <p className="mt-1 font-mono text-2xl font-semibold text-stone-700">
+              {isPending ? '—' : draftOnPage}
+            </p>
+          </div>
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-stone-100 text-stone-600">
+            <FilePenLine className="h-5 w-5" aria-hidden="true" />
+          </span>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-terracotta/15 bg-surface p-4 shadow-xs">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <Tabs
+            items={STATUS_TABS}
+            value={statusFilter}
+            onChange={(next) => {
+              setStatusFilter(next);
               setPage(1);
             }}
-            className={cn(SELECT_CLASS, 'sm:w-52')}
-          >
-            <option value="all">Tất cả phân loại</option>
-            {NEWS_POST_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {NEWS_POST_TYPE_LABELS[type]}
-              </option>
-            ))}
-          </select>
+            className="border-b-0 pb-0"
+          />
 
-          <form onSubmit={handleSearchSubmit} className="flex gap-2">
-            <Input
-              aria-label="Tìm kiếm bài viết"
-              placeholder="Tìm theo tiêu đề..."
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              className="sm:w-56"
-            />
-            <Button type="submit" variant="secondary">
-              Tìm
-            </Button>
-          </form>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select
+              aria-label="Lọc theo loại bài viết"
+              value={typeFilter}
+              onChange={(event) => {
+                setTypeFilter(event.target.value as TypeFilter);
+                setPage(1);
+              }}
+              className={cn(SELECT_CLASS, 'sm:w-52')}
+            >
+              <option value="all">Tất cả phân loại</option>
+              {NEWS_POST_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {NEWS_POST_TYPE_LABELS[type]}
+                </option>
+              ))}
+            </select>
+
+            <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+              <div className="relative flex-1 sm:w-60">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted"
+                  aria-hidden="true"
+                />
+                <Input
+                  aria-label="Tìm kiếm bài viết"
+                  placeholder="Tìm theo tiêu đề..."
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  className="pr-9 pl-10"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    onClick={clearSearch}
+                    className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-muted transition-colors hover:bg-brand-100 hover:text-charcoal"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <Button type="submit" variant="secondary">
+                Tìm
+              </Button>
+            </form>
+          </div>
         </div>
       </div>
 
@@ -325,13 +434,17 @@ export default function AdminCommunityPage() {
       {!isPending && !isError && posts.length === 0 && (
         <EmptyState
           title="Chưa có bài viết nào"
-          description="Tạo bài viết đầu tiên để thông báo tới cộng đồng nghệ nhân và khách tham quan."
+          description={
+            searchTerm || statusFilter !== 'all' || typeFilter !== 'all'
+              ? 'Không tìm thấy bài viết phù hợp với bộ lọc hiện tại.'
+              : 'Tạo bài viết đầu tiên để thông báo tới cộng đồng nghệ nhân và khách tham quan.'
+          }
           action={<Button onClick={openCreate}>+ Tạo bài viết</Button>}
         />
       )}
 
       {!isPending && !isError && posts.length > 0 && (
-        <>
+        <div className="space-y-4">
           <Table columns={columns} data={posts} rowKey={(row) => row.id} />
           {pagination && (
             <Pagination
@@ -341,12 +454,12 @@ export default function AdminCommunityPage() {
               onPageChange={setPage}
             />
           )}
-        </>
+        </div>
       )}
 
       <Modal
         isOpen={formOpen}
-        title={editing ? 'Chỉnh sửa bài viết' : 'Tạo bài viết mới'}
+        title={editing ? `Chỉnh sửa bài viết #${editing.id}` : 'Tạo bài viết mới'}
         onClose={() => {
           if (!saveMutation.isPending) closeForm();
         }}
@@ -359,6 +472,7 @@ export default function AdminCommunityPage() {
             label="Tiêu đề bài viết"
             htmlFor="news-title"
             required
+            hint={`${titleValue.length}/300 ký tự`}
             error={errors.title?.message}
           >
             <Input
@@ -395,14 +509,15 @@ export default function AdminCommunityPage() {
             label="Nội dung"
             htmlFor="news-content"
             required
+            hint={`${contentValue.length.toLocaleString('vi-VN')}/50.000 ký tự`}
             error={errors.content?.message}
           >
             <textarea
               id="news-content"
-              rows={7}
+              rows={8}
               placeholder="Nhập nội dung chi tiết thông báo..."
               className={cn(
-                'w-full rounded-xl border bg-surface px-3.5 py-2.5 text-sm text-charcoal placeholder:text-muted/70 transition-colors focus:outline-2 focus:outline-offset-0',
+                'w-full rounded-xl border bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-charcoal placeholder:text-muted/70 transition-colors focus:outline-2 focus:outline-offset-0',
                 errors.content
                   ? 'border-red-500 focus:border-red-600 focus:outline-red-200'
                   : 'border-terracotta/25 focus:border-terracotta focus:outline-terracotta/30',
@@ -411,7 +526,7 @@ export default function AdminCommunityPage() {
             />
           </FormField>
 
-          <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="mt-2 flex flex-col-reverse gap-2 border-t border-terracotta/10 pt-4 sm:flex-row sm:justify-end">
             <Button variant="ghost" disabled={saveMutation.isPending} onClick={closeForm}>
               Hủy
             </Button>

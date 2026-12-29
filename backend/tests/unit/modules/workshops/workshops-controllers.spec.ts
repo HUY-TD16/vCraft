@@ -57,7 +57,7 @@ describe('Workshops Controllers', () => {
       const expected = { id: '1', name: 'Xưởng Gốm', is_profile_public: true };
       (workshopService.getPublicWorkshopDetail as any).mockResolvedValueOnce(expected);
 
-      const result = await controller.getWorkshopDetail('1');
+      const result = await controller.getWorkshopDetail({ id: '1' });
       expect(result).toEqual(expected);
       expect(workshopService.getPublicWorkshopDetail).toHaveBeenCalledWith('1');
     });
@@ -118,7 +118,7 @@ describe('Workshops Controllers', () => {
       const expected = { id: '1', name: 'Xưởng Admin' };
       (workshopService.getAdminWorkshop as any).mockResolvedValueOnce(expected);
 
-      const result = await controller.getWorkshop('1');
+      const result = await controller.getWorkshop({ id: '1' });
       expect(result).toEqual(expected);
       expect(workshopService.getAdminWorkshop).toHaveBeenCalledWith('1');
     });
@@ -129,7 +129,7 @@ describe('Workshops Controllers', () => {
       const expected = { success: true, data: [] };
       (workshopService.getWorkshopStatusHistory as any).mockResolvedValueOnce(expected);
 
-      const result = await controller.getStatusHistory('1', query as any);
+      const result = await controller.getStatusHistory({ id: '1' }, query as any);
       expect(result).toEqual(expected);
       expect(workshopService.getWorkshopStatusHistory).toHaveBeenCalledWith('1', query);
     });
@@ -140,7 +140,7 @@ describe('Workshops Controllers', () => {
       const expected = { id: '1', status: 'suspended' };
       (workshopService.changeStatusByAdmin as any).mockResolvedValueOnce(expected);
 
-      const result = await controller.changeStatus('1', dto, adminActor);
+      const result = await controller.changeStatus({ id: '1' }, dto, adminActor);
       expect(result).toEqual(expected);
       expect(workshopService.changeStatusByAdmin).toHaveBeenCalledWith('1', dto, adminActor);
     });

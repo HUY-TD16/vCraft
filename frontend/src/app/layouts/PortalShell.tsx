@@ -1,8 +1,16 @@
 import { useState, type ReactNode } from 'react';
-import { LogOut, KeyRound, Menu, X } from 'lucide-react';
+import { ExternalLink, LogOut, KeyRound, Menu, X } from 'lucide-react';
 import { Link, NavLink, Outlet } from 'react-router';
 import { useAuth } from '@/app/providers/AuthProvider';
 import { cn } from '@/lib/cn';
+
+const PUBLIC_QUICK_LINKS: readonly { readonly to: string; readonly label: string }[] = [
+  { to: '/', label: 'Trang chủ' },
+  { to: '/map', label: 'Bản đồ' },
+  { to: '/workshops', label: 'Xưởng gốm' },
+  { to: '/catalog', label: 'Sản phẩm' },
+  { to: '/community', label: 'Bảng tin' },
+];
 
 export interface PortalNavItem {
   readonly to: string;
@@ -45,6 +53,14 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
       </nav>
 
       <div className="mt-6 flex flex-col gap-1 border-t border-brand-200 pt-4">
+        <Link
+          to="/community"
+          onClick={() => setDrawerOpen(false)}
+          className="flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium text-charcoal/85 hover:bg-terracotta/10 hover:text-charcoal"
+        >
+          <ExternalLink size={16} aria-hidden="true" />
+          <span>Xem bảng tin công khai</span>
+        </Link>
         <NavLink
           to="/account/password"
           onClick={() => setDrawerOpen(false)}
@@ -90,8 +106,25 @@ export function PortalShell({ portalTitle, navItems, banner }: PortalShellProps)
             </span>
           </div>
 
-          <div className="text-sm font-medium text-charcoal">
-            {user?.display_name || user?.username}
+          <div className="flex items-center gap-4">
+            <nav
+              aria-label="Chuyển nhanh trang công khai"
+              className="hidden items-center gap-1 md:flex"
+            >
+              {PUBLIC_QUICK_LINKS.map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className="flex min-h-[44px] items-center rounded-full px-3 text-xs font-medium text-muted transition-colors hover:bg-terracotta/10 hover:text-charcoal"
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+
+            <div className="border-l border-brand-200 pl-4 text-sm font-medium text-charcoal">
+              {user?.display_name || user?.username}
+            </div>
           </div>
         </div>
       </header>
