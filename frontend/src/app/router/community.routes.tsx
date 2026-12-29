@@ -1,34 +1,30 @@
+import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
-import { ComingSoonPage } from '@/components/shared/ComingSoonPage';
+
+const CommunityListPage = lazy(
+  () => import('@/features/community/public/pages/CommunityListPage'),
+);
+const CommunityDetailPage = lazy(
+  () => import('@/features/community/public/pages/CommunityDetailPage'),
+);
+const AdminCommunityPage = lazy(
+  () => import('@/features/community/admin/pages/AdminCommunityPage'),
+);
 
 export const communityPublicRoutes: RouteObject[] = [
   {
     path: '/community',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-08" title="Tin tức cộng đồng" owner="Người A" />
-    ),
+    element: <CommunityListPage />,
   },
   {
     path: '/community/:id',
-    element: (
-      <ComingSoonPage
-        screenCode="SCR-PUB-09"
-        title="Chi tiết bài viết tin tức"
-        owner="Người A"
-      />
-    ),
+    element: <CommunityDetailPage />,
   },
 ];
 
 export const communityAdminRoutes: RouteObject[] = [
   {
     path: '/admin/community',
-    element: (
-      <ComingSoonPage
-        screenCode="SCR-ADM-07"
-        title="Quản lý tin tức cộng đồng"
-        owner="Người A"
-      />
-    ),
+    element: <AdminCommunityPage />,
   },
 ];

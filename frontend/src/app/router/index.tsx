@@ -87,11 +87,14 @@ export const appRoutes: RouteObject[] = [
     errorElement: <RouteErrorFallback />,
     children: traceabilityQrRoutes,
   },
+  ...authPublicRoutes.map((route) => ({
+    ...route,
+    errorElement: <RouteErrorFallback />,
+  })),
   {
     element: <PublicLayout />,
     errorElement: <RouteErrorFallback />,
     children: [
-      ...authPublicRoutes,
       ...workshopsPublicRoutes,
       ...catalogPublicRoutes,
       ...communityPublicRoutes,

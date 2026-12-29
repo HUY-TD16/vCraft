@@ -114,7 +114,7 @@ export class IdentityService implements IIdentityContract {
         tx,
       );
 
-      await this.sessionManager.revokeAllForAccount(actor.accountId);
+      await this.sessionManager.revokeAllForAccount(actor.accountId, tx);
     });
   }
 
@@ -260,11 +260,14 @@ export class IdentityService implements IIdentityContract {
         throw new BusinessRuleException('INVALID_CREDENTIALS');
       }
 
-      return this.sessionManager.createSession({
-        accountId: String(account.id),
-        authVersion: locked.auth_version,
-        level: sessionLevel,
-      });
+      return this.sessionManager.createSession(
+        {
+          accountId: String(account.id),
+          authVersion: locked.auth_version,
+          level: sessionLevel,
+        },
+        tx,
+      );
     });
 
     this.rateLimiter?.recordSuccess(clientIp, username);
@@ -460,7 +463,7 @@ export class IdentityService implements IIdentityContract {
         tx,
       );
 
-      await this.sessionManager.revokeAllForAccount(targetAccountId);
+      await this.sessionManager.revokeAllForAccount(targetAccountId, tx);
 
       await this.identityRepo.recordSecurityAudit(
         {
