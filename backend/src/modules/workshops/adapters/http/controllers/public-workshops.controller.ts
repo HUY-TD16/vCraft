@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { Public } from '../../../../../common/security/decorators/access-policy';
+import { NumericIdParamDto } from '../../../../../common/validators/common-schemas';
 import { WorkshopService } from '../../../application/services/workshop.service';
 import { ListPublicWorkshopsQueryDto } from '../dtos/workshop.dto';
 
@@ -14,7 +15,7 @@ export class PublicWorkshopsController {
   }
 
   @Get(':id')
-  async getWorkshopDetail(@Param('id') id: string) {
-    return this.workshopService.getPublicWorkshopDetail(id);
+  async getWorkshopDetail(@Param() params: NumericIdParamDto) {
+    return this.workshopService.getPublicWorkshopDetail(params.id);
   }
 }

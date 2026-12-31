@@ -14,6 +14,7 @@ import type { Request } from 'express';
 import { Roles, SessionLevels } from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor } from '../../../../../common/application/types/contract-types';
+import { NumericIdParamDto } from '../../../../../common/validators/common-schemas';
 import { IdentityService } from '../../../application/services/identity.service';
 import { AdminResetPasswordDto } from '../dtos/admin-reset-password.dto';
 import { ListAdminAccountsQueryDto } from '../dtos/list-admin-accounts.dto';
@@ -38,11 +39,11 @@ export class AdminAccountsController {
   @Header('Cache-Control', 'no-store')
   async resetPassword(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: NumericIdParamDto,
     @Body() dto: AdminResetPasswordDto,
     @Req() req?: Request,
   ) {
     const clientIp = req?.ip ?? req?.socket?.remoteAddress;
-    return this.identityService.resetPassword(actor, id, dto, clientIp);
+    return this.identityService.resetPassword(actor, params.id, dto, clientIp);
   }
 }

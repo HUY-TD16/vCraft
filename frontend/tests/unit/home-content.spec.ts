@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import {
   DISCIPLINE_OPTIONS,
@@ -22,13 +23,20 @@ describe('vCraft Frontend Core Flows', () => {
   });
 
   it('renders HomePage with PublicHeader navigation, 6 ceramic lots, and both QuickQuoteForm variants', () => {
-    const html = renderToStaticMarkup(createElement(HomePage));
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(HomePage)));
 
     expect(html).toContain('vCraft');
     expect(html).toContain('Trang chủ');
     for (const label of NAV_COMING_SOON_PAGES) {
       expect(html).toContain(label);
     }
+    expect(html).toContain('href="/map"');
+    expect(html).toContain('href="/catalog"');
+    expect(html).toContain('href="/workshops"');
+    expect(html).toContain('href="/community"');
+    expect(html).toContain('href="/buyer/requests/new"');
+    expect(html).toContain('href="/login"');
+    expect(html).toContain('href="/register"');
     expect(html).toContain('Tìm kiếm ...');
     expect(html).toContain('aria-label="Tài khoản"');
 

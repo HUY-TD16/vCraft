@@ -8,6 +8,7 @@ export interface HomeEditorialSectionsProps {
   readonly onCardHighlight: (index: number) => void;
   readonly onExternalCardHighlight: (index: number) => void;
   readonly onSelectProject?: (index: number) => void;
+  readonly onSelectCapability?: (index: number, discipline?: CeramicDiscipline) => void;
   readonly onOpenBriefModal: (discipline?: CeramicDiscipline) => void;
 }
 
@@ -17,6 +18,7 @@ export function HomeEditorialSections({
   onCardHighlight,
   onExternalCardHighlight,
   onSelectProject,
+  onSelectCapability,
   onOpenBriefModal,
 }: HomeEditorialSectionsProps) {
   return (
@@ -157,7 +159,11 @@ export function HomeEditorialSections({
                     data-capability-select={cap.discipline}
                     onPointerEnter={() => onExternalCardHighlight(idx % 6)}
                     onPointerLeave={() => onExternalCardHighlight(-1)}
-                    onClick={() => onOpenBriefModal(cap.discipline)}
+                    onClick={() =>
+                      onSelectCapability
+                        ? onSelectCapability(idx, cap.discipline)
+                        : onOpenBriefModal(cap.discipline)
+                    }
                   >
                     <span className="capability-name">{cap.name}</span>
                     <span className="capability-detail">{cap.detail}</span>

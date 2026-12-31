@@ -3,6 +3,8 @@ import { PublicNewsController } from '../../../../src/modules/community/adapters
 import { AdminNewsController } from '../../../../src/modules/community/adapters/http/controllers/admin-news.controller';
 import { CommunityService } from '../../../../src/modules/community/application/services/community.service';
 import type { AuthenticatedActor } from '../../../../src/common/application/types/contract-types';
+import { GlobalValidationPipe } from '../../../../src/common/http/pipes/global-validation.pipe';
+import { NumericIdParamDto } from '../../../../src/common/validators/common-schemas';
 
 describe('Community Controllers', () => {
   let communityService: Partial<CommunityService>;
@@ -48,7 +50,7 @@ describe('Community Controllers', () => {
       const expected = { id: '601', title: 'Tin tức', content: 'Nội dung' };
       (communityService.getPublicNewsDetail as any).mockResolvedValueOnce(expected);
 
-      const result = await publicController.getNewsDetail('601');
+      const result = await publicController.getNewsDetail({ id: '601' });
       expect(result).toEqual(expected);
       expect(communityService.getPublicNewsDetail).toHaveBeenCalledWith('601');
     });
@@ -69,7 +71,7 @@ describe('Community Controllers', () => {
       const expected = { id: '601', status: 'draft' };
       (communityService.getAdminNewsDetail as any).mockResolvedValueOnce(expected);
 
-      const result = await adminController.getNewsDetail('601');
+      const result = await adminController.getNewsDetail({ id: '601' });
       expect(result).toEqual(expected);
       expect(communityService.getAdminNewsDetail).toHaveBeenCalledWith('601');
     });
@@ -89,7 +91,7 @@ describe('Community Controllers', () => {
       const expected = { id: '601', ...dto, status: 'draft' };
       (communityService.updateNews as any).mockResolvedValueOnce(expected);
 
-      const result = await adminController.updateNews(adminActor, '601', dto);
+      const result = await adminController.updateNews(adminActor, { id: '601' }, dto);
       expect(result).toEqual(expected);
       expect(communityService.updateNews).toHaveBeenCalledWith(adminActor, '601', dto);
     });
@@ -99,7 +101,7 @@ describe('Community Controllers', () => {
       const expected = { id: '601', status: 'published' };
       (communityService.changeNewsStatus as any).mockResolvedValueOnce(expected);
 
-      const result = await adminController.changeNewsStatus(adminActor, '601', dto);
+      const result = await adminController.changeNewsStatus(adminActor, { id: '601' }, dto);
       expect(result).toEqual(expected);
       expect(communityService.changeNewsStatus).toHaveBeenCalledWith(adminActor, '601', dto);
     });
@@ -107,8 +109,14 @@ describe('Community Controllers', () => {
     it('DELETE /admin/news/:id delegates to deleteNews', async () => {
       (communityService.deleteNews as any).mockResolvedValueOnce(undefined);
 
-      await adminController.deleteNews('602');
+      await adminController.deleteNews({ id: '602' });
       expect(communityService.deleteNews).toHaveBeenCalledWith('602');
+    });
+
+    it('validates :id params via GlobalValidationPipe without throwing 500', () => {
+      const pipe = new GlobalValidationPipe();
+      expect(pipe.transform({ id: '601' }, { type: 'param', metatype: NumericIdParamDto })).toEqual({ id: '601' });
+      expect(() => pipe.transform({ id: 'abc' }, { type: 'param', metatype: NumericIdParamDto })).toThrow();
     });
   });
 });

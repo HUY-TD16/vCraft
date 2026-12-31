@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { NAV_COMING_SOON_PAGES } from '@/features/home/data/content';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { AuthContext, getDefaultRouteForRole } from '@/app/providers/AuthProvider';
 
 export interface PublicHeaderProps {
   readonly isDrawerOpen: boolean;
@@ -9,6 +10,14 @@ export interface PublicHeaderProps {
   readonly onDismissToast: () => void;
   readonly onNavigateHome: (href: string) => void;
 }
+
+const HEADER_ROUTE_LINKS: readonly { readonly to: string; readonly label: string }[] = [
+  { to: '/map', label: 'Bản đồ' },
+  { to: '/catalog', label: 'Sản phẩm' },
+  { to: '/workshops', label: 'Xưởng gốm' },
+  { to: '/community', label: 'Bảng tin' },
+  { to: '/buyer/requests/new', label: 'Đặt hàng' },
+];
 
 function SearchIcon() {
   return (
@@ -52,12 +61,24 @@ export function PublicHeader({
   isDrawerOpen,
   onDrawerOpenChange,
   toastMessage,
-  onShowToast,
   onDismissToast,
   onNavigateHome,
 }: PublicHeaderProps) {
   const headerRef = useRef<HTMLElement>(null);
   const [searchValue, setSearchValue] = useState('');
+  const navigate = useNavigate();
+  const auth = useContext(AuthContext);
+  const user = auth?.user ?? null;
+
+  const accountHref = user
+    ? user.session_level === 'temp_password'
+      ? '/account/password'
+      : getDefaultRouteForRole(user.role)
+    : '/login';
+
+  const accountTitle = user
+    ? `Vào cổng của ${user.display_name || user.username}`
+    : 'Đăng nhập tài khoản';
 
   useEffect(() => {
     const handleDocumentClick = (e: MouseEvent) => {
@@ -70,23 +91,15 @@ export function PublicHeader({
     return () => document.removeEventListener('click', handleDocumentClick);
   }, [isDrawerOpen, onDrawerOpenChange]);
 
-  const handleComingSoon = (title: string) => {
-    onDrawerOpenChange(false);
-    onShowToast(title);
-  };
-
   const handleSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     onDrawerOpenChange(false);
-    onShowToast('Tìm kiếm');
+    const trimmed = searchValue.trim();
+    navigate(trimmed ? `/catalog?search=${encodeURIComponent(trimmed)}` : '/catalog');
   };
 
   return (
-    <header
-      ref={headerRef}
-      className="site-header"
-      id="site-header"
-    >
+    <header ref={headerRef} className="site-header" id="site-header">
       <div className="header-shell">
         <a
           href="#the-practice"
@@ -117,21 +130,37 @@ export function PublicHeader({
           >
             <span>Trang chủ</span>
           </a>
-          {NAV_COMING_SOON_PAGES.map((label) => (
-            <button
-              key={label}
-              type="button"
+          <a
+            href="#point-of-view"
+            className="nav-pill"
+            data-nav-link
+            onClick={(e) => {
+              e.preventDefault();
+              onDrawerOpenChange(false);
+              onNavigateHome('#point-of-view');
+            }}
+          >
+            <span>Giới thiệu</span>
+          </a>
+          {HEADER_ROUTE_LINKS.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
               className="nav-pill"
-              data-coming-soon={label}
-              onClick={() => handleComingSoon(label)}
+              onClick={() => onDrawerOpenChange(false)}
             >
-              <span>{label}</span>
-            </button>
+              <span>{item.label}</span>
+            </Link>
           ))}
         </nav>
 
         <div className="nav-tools">
-          <form className="header-search" role="search" aria-label="Tìm kiếm trên vCraft" onSubmit={handleSearchSubmit}>
+          <form
+            className="header-search"
+            role="search"
+            aria-label="Tìm kiếm trên vCraft"
+            onSubmit={handleSearchSubmit}
+          >
             <input
               type="search"
               className="header-search-input"
@@ -145,27 +174,27 @@ export function PublicHeader({
             </button>
           </form>
 
-          <button
-            type="button"
+          <Link
+            to={accountHref}
             className="header-account-btn"
-            data-coming-soon="Tài khoản"
             aria-label="Tài khoản"
-            onClick={() => handleComingSoon('Tài khoản')}
+            title={accountTitle}
+            onClick={() => onDrawerOpenChange(false)}
           >
             <AccountIcon size={17} />
-          </button>
+          </Link>
         </div>
 
         <div className="mobile-header-actions">
-          <button
-            type="button"
+          <Link
+            to={accountHref}
             className="header-account-btn"
-            data-coming-soon="Tài khoản"
             aria-label="Tài khoản"
-            onClick={() => handleComingSoon('Tài khoản')}
+            title={accountTitle}
+            onClick={() => onDrawerOpenChange(false)}
           >
             <AccountIcon size={16} />
-          </button>
+          </Link>
 
           <button
             type="button"
@@ -222,18 +251,47 @@ export function PublicHeader({
           <span className="mobile-nav-badge mobile-nav-badge--live">Đang xem</span>
         </a>
 
-        {NAV_COMING_SOON_PAGES.map((label) => (
-          <button
-            key={label}
-            type="button"
+        <a
+          href="#point-of-view"
+          className="mobile-nav-item"
+          data-nav-link
+          onClick={(e) => {
+            e.preventDefault();
+            onDrawerOpenChange(false);
+            onNavigateHome('#point-of-view');
+          }}
+        >
+          <span>Giới thiệu</span>
+        </a>
+
+        {HEADER_ROUTE_LINKS.map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
             className="mobile-nav-item"
-            data-coming-soon={label}
-            onClick={() => handleComingSoon(label)}
+            onClick={() => onDrawerOpenChange(false)}
           >
-            <span>{label}</span>
-            <span className="mobile-nav-badge">Chưa xây dựng</span>
-          </button>
+            <span>{item.label}</span>
+          </Link>
         ))}
+
+        <Link
+          to={accountHref}
+          className="mobile-nav-item"
+          onClick={() => onDrawerOpenChange(false)}
+        >
+          <span>{user ? `Cổng của ${user.display_name || user.username}` : 'Đăng nhập'}</span>
+        </Link>
+
+        {!user && (
+          <Link
+            to="/register"
+            className="mobile-nav-item"
+            onClick={() => onDrawerOpenChange(false)}
+          >
+            <span>Đăng ký Khách mua sỉ</span>
+          </Link>
+        )}
       </div>
 
       <div

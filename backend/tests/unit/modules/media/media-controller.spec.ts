@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TransactionContext } from '../../../../src/common/application/ports/transaction-runner';
 import type { AuthenticatedActor } from '../../../../src/common/application/types/contract-types';
 import { BusinessRuleException } from '../../../../src/common/domain/errors/business-rule.exception';
+import { GlobalValidationPipe } from '../../../../src/common/http/pipes/global-validation.pipe';
 import { CATALOG_IMAGE_TARGET_CONTRACT } from '../../../../src/modules/catalog/public/contracts/catalog-image-target.contract';
 import { ContractImageAccessResolver } from '../../../../src/modules/media/adapters/access/contract-image-access-resolver';
 import {
@@ -214,5 +215,21 @@ describe('Media HTTP controllers, DTOs, and access resolver', () => {
     registry.clear();
     await expect(resolver.canManageTarget({ contextType: 'product', contextId: '11', workshopId: '7' }, tx)).resolves.toBe(false);
     await expect(resolver.canManageTarget({ contextType: 'journal_entry', contextId: '22', workshopId: '7' }, tx)).resolves.toBe(false);
+  });
+
+  it('validates upload body and image params via GlobalValidationPipe without throwing 500', () => {
+    const pipe = new GlobalValidationPipe();
+    expect(
+      pipe.transform(
+        { context_type: 'workshop_profile', target_workshop_id: '7' },
+        { type: 'body', metatype: MediaUploadBodyDto },
+      ),
+    ).toEqual({ context_type: 'workshop_profile', target_workshop_id: '7' });
+    expect(
+      pipe.transform(
+        { imageId: '123', variant: 'thumbnail' },
+        { type: 'param', metatype: PendingImageParamsDto },
+      ),
+    ).toEqual({ imageId: '123', variant: 'thumbnail' });
   });
 });

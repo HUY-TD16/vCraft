@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { Public } from '../../../../../common/security/decorators/access-policy';
+import { NumericIdParamDto } from '../../../../../common/validators/common-schemas';
 import { CommunityService } from '../../../application/services/community.service';
 import { ListPublicNewsQueryDto } from '../dtos/news.dto';
 
@@ -14,7 +15,7 @@ export class PublicNewsController {
   }
 
   @Get(':id')
-  async getNewsDetail(@Param('id') id: string) {
-    return this.communityService.getPublicNewsDetail(id);
+  async getNewsDetail(@Param() params: NumericIdParamDto) {
+    return this.communityService.getPublicNewsDetail(params.id);
   }
 }
