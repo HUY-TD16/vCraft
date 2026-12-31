@@ -22,6 +22,7 @@ import { ApiError } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { getOwnWorkshop, updateOwnWorkshopVisitors } from '../../api/workshops.api';
 import { workshopsQueryKeys } from '../../api/queryKeys';
+import type { OwnWorkshopResponse } from '../../types/workshop.types';
 
 const MISSING_FIELD_LABELS: Record<string, string> = {
   name: 'Tên xưởng gốm',
@@ -83,7 +84,17 @@ export default function ArtisanDashboardPage() {
   const visitorMutation = useMutation({
     mutationFn: (nextValue: boolean) => updateOwnWorkshopVisitors(nextValue),
     onSuccess: (res) => {
-      queryClient.setQueryData(workshopsQueryKeys.own(), res);
+      queryClient.setQueryData<OwnWorkshopResponse>(workshopsQueryKeys.own(), (prev) =>
+        prev
+          ? {
+              ...prev,
+              data: {
+                ...prev.data,
+                accepting_visitors: res.data.accepting_visitors,
+              },
+            }
+          : prev,
+      );
       void queryClient.invalidateQueries({ queryKey: workshopsQueryKeys.all });
       showToast(
         res.data.accepting_visitors
@@ -192,7 +203,7 @@ export default function ArtisanDashboardPage() {
                   : 'Vui lòng bổ sung đầy đủ các thông tin còn thiếu dưới đây để hồ sơ tự động công khai.'}
               </p>
 
-              {!workshop.is_profile_public && workshop.missing_public_fields.length > 0 && (
+              {!workshop.is_profile_public && (workshop.missing_public_fields?.length ?? 0) > 0 && (
                 <ul className="mt-3 space-y-1.5 text-sm text-charcoal">
                   {workshop.missing_public_fields.map((field) => (
                     <li key={field} className="flex items-center gap-2">

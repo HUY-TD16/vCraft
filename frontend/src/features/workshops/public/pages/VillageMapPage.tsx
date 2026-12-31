@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
-import { ArrowRight, ChevronRight, Compass, MapPin, Search, X } from 'lucide-react';
+import { ArrowRight, ChevronRight, Compass, ExternalLink, MapPin, Search, Store, X } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Input } from '@/components/ui/Input';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { ProtectedImage } from '@/components/ui/ProtectedImage';
 import { WorkshopVisitorBadge } from '@/components/ui/StateBadge';
 import { cn } from '@/lib/cn';
 import { listPublicWorkshops } from '../../api/workshops.api';
@@ -18,26 +19,58 @@ import type { PublicWorkshopSummary } from '../../types/workshop.types';
 const BAT_TRANG_CENTER: [number, number] = [20.9765, 105.9154];
 const MAP_PAGE_LIMIT = 100;
 
+function buildGoogleMapsUrl(
+  latitude: number | null,
+  longitude: number | null,
+  address: string,
+): string {
+  const query =
+    latitude !== null && longitude !== null
+      ? `${latitude},${longitude}`
+      : address || 'Làng gốm Bát Tràng, Gia Lâm, Hà Nội';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
 function createPinIcon(acceptingVisitors: boolean, selected: boolean): L.DivIcon {
   const fill = acceptingVisitors ? '#3a7d6b' : '#8c4623';
-  const ring = selected ? '#f3c16c' : '#ffffff';
-  const size = selected ? 34 : 26;
+  const stroke = selected ? '#f3c16c' : '#ffffff';
+  const width = selected ? 38 : 30;
+  const height = selected ? 48 : 38;
   return L.divIcon({
     className: '',
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    popupAnchor: [0, -size / 2],
-    html: `<span style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${fill};border:3px solid ${ring};box-shadow:0 4px 12px rgba(11,34,60,0.35);"></span>`,
+    iconSize: [width, height],
+    iconAnchor: [width / 2, height],
+    popupAnchor: [0, -height + 4],
+    html: `<svg width="${width}" height="${height}" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 4px 8px rgba(11,34,60,0.35));"><path d="M18 2C9.16 2 2 9.16 2 18C2 29.2 18 43 18 43C18 43 34 29.2 34 18C34 9.16 26.84 2 18 2Z" fill="${fill}" stroke="${stroke}" stroke-width="2.8"/><circle cx="18" cy="17.5" r="6" fill="#fbf8f4"/></svg>`,
   });
 }
 
-function MapFlyController({ center }: { readonly center: [number, number] | null }) {
+function MapFlyController({
+  selectedId,
+  center,
+  selectionTick,
+  markerRefs,
+}: {
+  readonly selectedId: string | null;
+  readonly center: [number, number] | null;
+  readonly selectionTick: number;
+  readonly markerRefs: MutableRefObject<Map<string, L.Marker>>;
+}) {
   const map = useMap();
   useEffect(() => {
-    if (center) {
-      map.flyTo(center, 16, { duration: 0.6 });
+    if (!selectedId || !center) return;
+    const targetZoom = Math.max(map.getZoom(), 16);
+    const markerPoint = map.project(center, targetZoom);
+    const offsetCenter = map.unproject(
+      L.point(markerPoint.x, markerPoint.y - 140),
+      targetZoom,
+    );
+    map.flyTo(offsetCenter, targetZoom, { duration: 0.6 });
+    const marker = markerRefs.current.get(selectedId);
+    if (marker) {
+      marker.openPopup();
     }
-  }, [center, map]);
+  }, [center, map, markerRefs, selectedId, selectionTick]);
   return null;
 }
 
@@ -48,7 +81,14 @@ export default function VillageMapPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialWorkshopId);
+  const [selectionTick, setSelectionTick] = useState(0);
   const [isClient, setIsClient] = useState(false);
+  const markerRefs = useRef<Map<string, L.Marker>>(new Map());
+
+  const selectWorkshop = (id: string) => {
+    setSelectedId(id);
+    setSelectionTick((prev) => prev + 1);
+  };
 
   useEffect(() => {
     setIsClient(true);
@@ -210,31 +250,52 @@ export default function VillageMapPage() {
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(workshop.id)}
-                      className="w-full text-left"
+                      onClick={() => selectWorkshop(workshop.id)}
+                      className="flex w-full items-start gap-3 text-left"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <h2 className="font-serif text-base font-semibold text-charcoal">
-                          {workshop.name}
-                        </h2>
-                        {!hasCoords && (
-                          <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] text-muted">
-                            Chưa ghim GPS
-                          </span>
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-brand-100">
+                        {workshop.avatar_url ? (
+                          <ProtectedImage
+                            src={workshop.avatar_url}
+                            alt={workshop.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-brand-50 text-terracotta/55">
+                            <Store className="h-5 w-5" aria-hidden="true" />
+                          </div>
                         )}
                       </div>
 
-                      <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
-                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-terracotta/75" aria-hidden="true" />
-                        <span>{workshop.address || 'Làng gốm Bát Tràng, Gia Lâm, Hà Nội'}</span>
-                      </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h2 className="font-serif text-base font-semibold leading-snug text-charcoal">
+                            {workshop.name}
+                          </h2>
+                          {!hasCoords && (
+                            <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] text-muted">
+                              Chưa ghim GPS
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="mt-2.5">
-                        <WorkshopVisitorBadge acceptingVisitors={workshop.accepting_visitors} />
+                        <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
+                          <MapPin
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-terracotta/75"
+                            aria-hidden="true"
+                          />
+                          <span className="line-clamp-2">
+                            {workshop.address || 'Làng gốm Bát Tràng, Gia Lâm, Hà Nội'}
+                          </span>
+                        </p>
+
+                        <div className="mt-2">
+                          <WorkshopVisitorBadge acceptingVisitors={workshop.accepting_visitors} />
+                        </div>
                       </div>
                     </button>
 
-                    <div className="mt-3 border-t border-terracotta/10 pt-2.5">
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-terracotta/10 pt-2.5">
                       <Link
                         to={`/workshops/${workshop.id}`}
                         className="inline-flex items-center gap-1 text-xs font-medium text-terracotta hover:text-terracotta-hover"
@@ -242,6 +303,19 @@ export default function VillageMapPage() {
                         Xem hồ sơ xưởng
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </Link>
+                      <a
+                        href={buildGoogleMapsUrl(
+                          workshop.latitude,
+                          workshop.longitude,
+                          workshop.address,
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-cobalt hover:underline"
+                      >
+                        Google Maps
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
                     </div>
                   </div>
                 );
@@ -264,31 +338,72 @@ export default function VillageMapPage() {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapFlyController center={flyTarget} />
+              <MapFlyController
+                selectedId={selectedWorkshop?.id ?? null}
+                center={flyTarget}
+                selectionTick={selectionTick}
+                markerRefs={markerRefs}
+              />
               {pinnedWorkshops.map((workshop) => (
                 <Marker
                   key={workshop.id}
+                  ref={(instance) => {
+                    if (instance) {
+                      markerRefs.current.set(workshop.id, instance);
+                    } else {
+                      markerRefs.current.delete(workshop.id);
+                    }
+                  }}
                   position={[workshop.latitude, workshop.longitude]}
                   icon={createPinIcon(workshop.accepting_visitors, selectedId === workshop.id)}
                   eventHandlers={{
-                    click: () => setSelectedId(workshop.id),
+                    click: () => selectWorkshop(workshop.id),
                   }}
                 >
-                  <Popup>
-                    <div className="min-w-[200px] space-y-2 py-1 font-sans">
-                      <p className="font-serif text-base font-semibold text-charcoal">
+                  <Popup maxWidth={260} minWidth={230} autoPan={false}>
+                    <div className="w-[230px] space-y-2.5 py-1 font-sans">
+                      <div className="h-28 w-full overflow-hidden rounded-xl bg-brand-100">
+                        {workshop.avatar_url ? (
+                          <ProtectedImage
+                            src={workshop.avatar_url}
+                            alt={workshop.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-brand-50 text-muted">
+                            <Store className="h-6 w-6 text-terracotta/50" aria-hidden="true" />
+                            <span className="text-[11px]">Xưởng gốm Bát Tràng</span>
+                          </div>
+                        )}
+                      </div>
+                      <p className="!m-0 font-serif text-base font-semibold leading-snug text-charcoal">
                         {workshop.name}
                       </p>
-                      <p className="text-xs text-muted">{workshop.address}</p>
+                      <p className="!m-0 text-xs leading-relaxed text-muted">{workshop.address}</p>
                       <div>
                         <WorkshopVisitorBadge acceptingVisitors={workshop.accepting_visitors} />
                       </div>
-                      <Link
-                        to={`/workshops/${workshop.id}`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-terracotta hover:underline"
-                      >
-                        Xem hồ sơ xưởng &rarr;
-                      </Link>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <Link
+                          to={`/workshops/${workshop.id}`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-terracotta hover:underline"
+                        >
+                          Xem hồ sơ xưởng &rarr;
+                        </Link>
+                        <a
+                          href={buildGoogleMapsUrl(
+                            workshop.latitude,
+                            workshop.longitude,
+                            workshop.address,
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-cobalt hover:underline"
+                        >
+                          Google Maps
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                      </div>
                     </div>
                   </Popup>
                 </Marker>

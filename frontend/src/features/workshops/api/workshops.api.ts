@@ -15,6 +15,7 @@ import type {
   PublicWorkshopsListResponse,
   ResetPasswordResponse,
   UpdateWorkshopProfileInput,
+  UpdateWorkshopVisitorsResponse,
   UploadedImageResponse,
   WorkshopStatusHistoryResponse,
 } from '../types/workshop.types';
@@ -60,8 +61,8 @@ export function updateOwnWorkshop(
 
 export function updateOwnWorkshopVisitors(
   acceptingVisitors: boolean,
-): Promise<OwnWorkshopResponse> {
-  return apiClient.patch<OwnWorkshopResponse>('/artisan/workshop/visitors', {
+): Promise<UpdateWorkshopVisitorsResponse> {
+  return apiClient.patch<UpdateWorkshopVisitorsResponse>('/artisan/workshop/visitors', {
     accepting_visitors: acceptingVisitors,
   });
 }

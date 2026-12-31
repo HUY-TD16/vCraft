@@ -25,6 +25,7 @@ import {
   artisanProfileResolver,
   type ArtisanProfileFormValues,
 } from '../../schemas/workshop.schema';
+import type { OwnWorkshop } from '../../types/workshop.types';
 
 const BAT_TRANG_CENTER: [number, number] = [20.9765, 105.9154];
 
@@ -43,9 +44,9 @@ interface EditableCertificate {
 function createSelectedPin(): L.DivIcon {
   return L.divIcon({
     className: '',
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    html: '<span style="display:block;width:28px;height:28px;border-radius:9999px;background:#8c4623;border:3px solid #f3c16c;box-shadow:0 4px 12px rgba(11,34,60,0.35);"></span>',
+    iconSize: [34, 43],
+    iconAnchor: [17, 43],
+    html: '<svg width="34" height="43" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 4px 8px rgba(11,34,60,0.35));"><path d="M18 2C9.16 2 2 9.16 2 18C2 29.2 18 43 18 43C18 43 34 29.2 34 18C34 9.16 26.84 2 18 2Z" fill="#8c4623" stroke="#f3c16c" stroke-width="2.8"/><circle cx="18" cy="17.5" r="6" fill="#fbf8f4"/></svg>',
   });
 }
 
@@ -105,16 +106,7 @@ export default function ArtisanProfilePage() {
     },
   });
 
-  useEffect(() => {
-    if (!data?.data || initialized) return;
-    const workshop = data.data;
-    reset({
-      name: workshop.name,
-      address: workshop.address ?? '',
-      story: workshop.story ?? '',
-      latitude: workshop.latitude !== null ? String(workshop.latitude) : '',
-      longitude: workshop.longitude !== null ? String(workshop.longitude) : '',
-    });
+  const syncAssetsFromWorkshop = (workshop: OwnWorkshop) => {
     const nextImages = workshop.images.map((img) => ({
       id: img.id,
       previewUrl: img.thumbnail_url,
@@ -134,6 +126,19 @@ export default function ArtisanProfilePage() {
         previewUrl: cert.image.thumbnail_url,
       })),
     );
+  };
+
+  useEffect(() => {
+    if (!data?.data || initialized) return;
+    const workshop = data.data;
+    reset({
+      name: workshop.name,
+      address: workshop.address ?? '',
+      story: workshop.story ?? '',
+      latitude: workshop.latitude !== null ? String(workshop.latitude) : '',
+      longitude: workshop.longitude !== null ? String(workshop.longitude) : '',
+    });
+    syncAssetsFromWorkshop(workshop);
     setInitialized(true);
   }, [data, initialized, reset]);
 
@@ -168,6 +173,7 @@ export default function ArtisanProfilePage() {
     },
     onSuccess: (res) => {
       queryClient.setQueryData(workshopsQueryKeys.own(), res);
+      syncAssetsFromWorkshop(res.data);
       void queryClient.invalidateQueries({ queryKey: workshopsQueryKeys.all });
       showToast('Đã lưu hồ sơ xưởng gốm.', 'success');
     },

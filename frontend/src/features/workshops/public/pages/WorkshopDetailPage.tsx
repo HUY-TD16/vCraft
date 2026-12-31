@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Award,
   ChevronRight,
+  ExternalLink,
   MapPin,
   Package,
   Store,
@@ -234,6 +235,19 @@ export default function WorkshopDetailPage() {
                   Xem vị trí trên bản đồ
                 </Button>
               </Link>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  workshop.latitude !== null && workshop.longitude !== null
+                    ? `${workshop.latitude},${workshop.longitude}`
+                    : workshop.address || 'Làng gốm Bát Tràng, Gia Lâm, Hà Nội',
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-terracotta/25 bg-porcelain px-4 text-sm font-medium text-charcoal transition-colors hover:bg-brand-50"
+              >
+                <ExternalLink className="h-4 w-4 text-terracotta" aria-hidden="true" />
+                Mở chỉ đường trên Google Maps
+              </a>
             </div>
           </div>
 

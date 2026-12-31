@@ -172,6 +172,12 @@ export interface OwnWorkshopResponse {
   readonly data: OwnWorkshop;
 }
 
+export interface UpdateWorkshopVisitorsResponse {
+  readonly data: {
+    readonly accepting_visitors: boolean;
+  };
+}
+
 export interface AdminWorkshopsListResponse {
   readonly data: readonly AdminWorkshop[];
   readonly pagination: PaginationMeta;
