@@ -51,7 +51,8 @@ const makeUser = (role: AuthUser['role']): AuthUser => ({
 describe('appRoutes', () => {
   it('resolves public and QR routes across domain files', () => {
     expect(renderAppAt('/map')).toContain('SCR-PUB-02');
-    expect(renderAppAt('/catalog')).toContain('SCR-PUB-05');
+    expect(renderAppAt('/catalog')).toContain('SUSPENSE_FALLBACK');
+    expect(renderAppAt('/catalog/701')).toContain('SUSPENSE_FALLBACK');
     expect(renderAppAt('/community')).toContain('SCR-PUB-08');
     expect(renderAppAt('/login')).toContain('SCR-AUTH-01');
 
@@ -63,7 +64,7 @@ describe('appRoutes', () => {
   it('resolves portal routes for matching authenticated roles', () => {
     expect(renderAppAt('/buyer/requests', makeUser('buyer'))).toContain('SCR-BUY-01');
     expect(renderAppAt('/artisan/dashboard', makeUser('artisan'))).toContain('SCR-ART-01');
-    expect(renderAppAt('/artisan/products', makeUser('artisan'))).toContain('SCR-ART-03');
+    expect(renderAppAt('/artisan/products', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
     expect(renderAppAt('/artisan/batches', makeUser('artisan'))).toContain('SCR-ART-04');
     expect(renderAppAt('/artisan/allocations', makeUser('artisan'))).toContain('SCR-ART-09');
     expect(renderAppAt('/admin/dashboard', makeUser('admin'))).toContain('SCR-ADM-01');

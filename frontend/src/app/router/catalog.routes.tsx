@@ -1,7 +1,15 @@
 import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
-import { ComingSoonPage } from '@/components/shared/ComingSoonPage';
 
+const CatalogListPage = lazy(
+  () => import('@/features/catalog/pages/CatalogListPage'),
+);
+const ProductDetailPage = lazy(
+  () => import('@/features/catalog/pages/ProductDetailPage'),
+);
+const ArtisanProductsPage = lazy(
+  () => import('@/features/catalog/pages/ArtisanProductsPage'),
+);
 const AdminCategoriesPage = lazy(
   () => import('@/features/catalog/admin/pages/AdminCategoriesPage'),
 );
@@ -9,24 +17,18 @@ const AdminCategoriesPage = lazy(
 export const catalogPublicRoutes: RouteObject[] = [
   {
     path: '/catalog',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-05" title="Danh mục sản phẩm gốm" owner="Người B" />
-    ),
+    element: <CatalogListPage />,
   },
   {
     path: '/catalog/:id',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-06" title="Chi tiết sản phẩm" owner="Người B" />
-    ),
+    element: <ProductDetailPage />,
   },
 ];
 
 export const catalogArtisanRoutes: RouteObject[] = [
   {
     path: '/artisan/products',
-    element: (
-      <ComingSoonPage screenCode="SCR-ART-03" title="Quản lý sản phẩm xưởng" owner="Người B" />
-    ),
+    element: <ArtisanProductsPage />,
   },
 ];
 
