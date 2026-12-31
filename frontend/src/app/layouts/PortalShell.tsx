@@ -6,10 +6,12 @@ import { cn } from '@/lib/cn';
 
 const PUBLIC_QUICK_LINKS: readonly { readonly to: string; readonly label: string }[] = [
   { to: '/', label: 'Trang chủ' },
+  { to: '/#point-of-view', label: 'Giới thiệu' },
   { to: '/map', label: 'Bản đồ' },
-  { to: '/workshops', label: 'Xưởng gốm' },
   { to: '/catalog', label: 'Sản phẩm' },
+  { to: '/workshops', label: 'Xưởng gốm' },
   { to: '/community', label: 'Bảng tin' },
+  { to: '/buyer/requests/new', label: 'Đặt hàng' },
 ];
 
 export interface PortalNavItem {

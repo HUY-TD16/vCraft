@@ -66,10 +66,14 @@ describe('PublicLayout', () => {
 
     expect(html).toContain('Gốm &amp; Những điều an yên');
     expect(html).toContain('Gốm mộc. Đời ấm.');
-    expect(html).toContain('Bản đồ làng nghề');
-    expect(html).toContain('Khám phá xưởng');
-    expect(html).toContain('Đăng ký Buyer');
-    expect(html).toContain('Đăng nhập');
+    expect(html).toContain('Giới thiệu');
+    expect(html).toContain('Bản đồ');
+    expect(html).toContain('Sản phẩm');
+    expect(html).toContain('Xưởng gốm');
+    expect(html).toContain('Bảng tin');
+    expect(html).toContain('Đặt hàng');
+    expect(html).toContain('Tìm kiếm ...');
+    expect(html).toContain('aria-label="Tài khoản"');
     expect(html).toContain('SCR-PUB-02');
   });
 
@@ -100,8 +104,7 @@ describe('PublicLayout', () => {
       ),
     );
 
-    expect(html).toContain('Xưởng Gốm Bùi Thu');
-    expect(html).toContain('Đăng xuất');
+    expect(html).toContain('Vào cổng của Xưởng Gốm Bùi Thu');
     expect(html).toContain('Danh mục sản phẩm');
     expect(html).toContain('aria-label="Breadcrumb"');
   });
@@ -132,7 +135,7 @@ describe('PublicLayout', () => {
 
     expect(html).toContain('Truy xuất nguồn gốc');
     expect(html).toContain('QR_CONTENT');
-    expect(html).not.toContain('Đăng ký Buyer');
+    expect(html).not.toContain('Tìm kiếm ...');
   });
 });
 
