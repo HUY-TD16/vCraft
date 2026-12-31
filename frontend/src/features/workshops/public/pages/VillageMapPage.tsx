@@ -4,7 +4,20 @@ import { useQuery } from '@tanstack/react-query';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
-import { ArrowRight, ChevronRight, Compass, ExternalLink, MapPin, Search, Store, X } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronRight,
+  Compass,
+  ExternalLink,
+  Layers,
+  LocateFixed,
+  MapPin,
+  Minus,
+  Plus,
+  Search,
+  Store,
+  X,
+} from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Input } from '@/components/ui/Input';
@@ -18,6 +31,39 @@ import type { PublicWorkshopSummary } from '../../types/workshop.types';
 
 const BAT_TRANG_CENTER: [number, number] = [20.9765, 105.9154];
 const MAP_PAGE_LIMIT = 100;
+
+type MapThemeId = 'google' | 'google_hybrid' | 'osm';
+
+interface MapThemeOption {
+  readonly id: MapThemeId;
+  readonly label: string;
+  readonly url: string;
+  readonly subdomains?: readonly string[];
+  readonly attribution: string;
+}
+
+const MAP_THEMES: readonly MapThemeOption[] = [
+  {
+    id: 'google',
+    label: 'Bản đồ',
+    url: 'https://mt{s}.google.com/vt/lyrs=m&hl=vi&x={x}&y={y}&z={z}',
+    subdomains: ['0', '1', '2', '3'],
+    attribution: '&copy; Google Maps',
+  },
+  {
+    id: 'google_hybrid',
+    label: 'Vệ tinh',
+    url: 'https://mt{s}.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}',
+    subdomains: ['0', '1', '2', '3'],
+    attribution: '&copy; Google Maps',
+  },
+  {
+    id: 'osm',
+    label: 'OSM',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap',
+  },
+];
 
 function buildGoogleMapsUrl(
   latitude: number | null,
@@ -49,11 +95,15 @@ function MapFlyController({
   selectedId,
   center,
   selectionTick,
+  resetTick,
+  zoomAction,
   markerRefs,
 }: {
   readonly selectedId: string | null;
   readonly center: [number, number] | null;
   readonly selectionTick: number;
+  readonly resetTick: number;
+  readonly zoomAction: { readonly dir: 1 | -1; readonly tick: number };
   readonly markerRefs: MutableRefObject<Map<string, L.Marker>>;
 }) {
   const map = useMap();
@@ -71,6 +121,22 @@ function MapFlyController({
       marker.openPopup();
     }
   }, [center, map, markerRefs, selectedId, selectionTick]);
+
+  useEffect(() => {
+    if (resetTick === 0) return;
+    map.closePopup();
+    map.flyTo(BAT_TRANG_CENTER, 15, { duration: 0.6 });
+  }, [map, resetTick]);
+
+  useEffect(() => {
+    if (zoomAction.tick === 0) return;
+    if (zoomAction.dir > 0) {
+      map.zoomIn();
+    } else {
+      map.zoomOut();
+    }
+  }, [map, zoomAction]);
+
   return null;
 }
 
@@ -82,12 +148,25 @@ export default function VillageMapPage() {
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialWorkshopId);
   const [selectionTick, setSelectionTick] = useState(0);
+  const [resetTick, setResetTick] = useState(0);
+  const [zoomAction, setZoomAction] = useState<{ readonly dir: 1 | -1; readonly tick: number }>({
+    dir: 1,
+    tick: 0,
+  });
+  const [mapThemeId, setMapThemeId] = useState<MapThemeId>('google');
   const [isClient, setIsClient] = useState(false);
   const markerRefs = useRef<Map<string, L.Marker>>(new Map());
+
+  const activeTheme = MAP_THEMES.find((theme) => theme.id === mapThemeId) ?? MAP_THEMES[0];
 
   const selectWorkshop = (id: string) => {
     setSelectedId(id);
     setSelectionTick((prev) => prev + 1);
+  };
+
+  const resetMapCenter = () => {
+    setSelectedId(null);
+    setResetTick((prev) => prev + 1);
   };
 
   useEffect(() => {
@@ -327,21 +406,98 @@ export default function VillageMapPage() {
           aria-label="Bản đồ vị trí các xưởng gốm"
           className="relative h-[460px] overflow-hidden rounded-2xl border border-terracotta/20 bg-brand-50 shadow-xs lg:col-span-8 lg:h-[620px]"
         >
+          <div className="pointer-events-none absolute right-3 bottom-6 z-[400] flex flex-col items-end gap-2">
+            <div className="group pointer-events-auto relative flex items-center">
+              <div
+                role="group"
+                aria-label="Chế độ giao diện bản đồ"
+                className="pointer-events-none mr-1.5 flex origin-right scale-95 items-center gap-1 rounded-xl border border-stone-200 bg-surface/95 p-1 opacity-0 shadow-md backdrop-blur-md transition-all duration-150 group-focus-within:pointer-events-auto group-focus-within:scale-100 group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:scale-100 group-hover:opacity-100"
+              >
+                {MAP_THEMES.map((theme) => {
+                  const active = theme.id === mapThemeId;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setMapThemeId(theme.id)}
+                      className={cn(
+                        'min-h-[34px] rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors',
+                        active
+                          ? 'bg-terracotta text-porcelain shadow-xs'
+                          : 'text-charcoal/85 hover:bg-brand-50',
+                      )}
+                    >
+                      {theme.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                aria-label="Đổi nền bản đồ"
+                title={`Nền bản đồ: ${activeTheme.label}`}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 bg-surface text-charcoal shadow-md transition-colors hover:bg-brand-50"
+              >
+                <Layers className="h-4 w-4 text-terracotta" aria-hidden="true" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={resetMapCenter}
+              aria-label="Về trung tâm Bát Tràng"
+              title="Về trung tâm Bát Tràng"
+              className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 bg-surface text-charcoal shadow-md transition-colors hover:bg-brand-50"
+            >
+              <LocateFixed className="h-4 w-4 text-terracotta" aria-hidden="true" />
+            </button>
+
+            <div className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-stone-200 bg-surface shadow-md">
+              <button
+                type="button"
+                aria-label="Phóng to bản đồ"
+                title="Phóng to"
+                onClick={() => setZoomAction((prev) => ({ dir: 1, tick: prev.tick + 1 }))}
+                className="flex h-10 w-10 items-center justify-center text-charcoal transition-colors hover:bg-brand-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <div className="h-px bg-stone-200" />
+              <button
+                type="button"
+                aria-label="Thu nhỏ bản đồ"
+                title="Thu nhỏ"
+                onClick={() => setZoomAction((prev) => ({ dir: -1, tick: prev.tick + 1 }))}
+                className="flex h-10 w-10 items-center justify-center text-charcoal transition-colors hover:bg-brand-50"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
           {isClient ? (
             <MapContainer
               center={BAT_TRANG_CENTER}
               zoom={15}
+              zoomControl={false}
               scrollWheelZoom
               className="h-full w-full z-0"
             >
               <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                key={activeTheme.id}
+                attribution={activeTheme.attribution}
+                url={activeTheme.url}
+                subdomains={activeTheme.subdomains ? [...activeTheme.subdomains] : ['a', 'b', 'c']}
+                maxZoom={20}
               />
               <MapFlyController
                 selectedId={selectedWorkshop?.id ?? null}
                 center={flyTarget}
                 selectionTick={selectionTick}
+                resetTick={resetTick}
+                zoomAction={zoomAction}
                 markerRefs={markerRefs}
               />
               {pinnedWorkshops.map((workshop) => (
