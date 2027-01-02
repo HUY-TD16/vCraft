@@ -56,16 +56,16 @@ describe('appRoutes', () => {
     expect(renderAppAt('/community')).toContain('SUSPENSE_FALLBACK');
     expect(renderAppAt('/login')).toContain('SUSPENSE_FALLBACK');
 
-    const qrHtml = renderAppAt('/traceability/BT-01');
-    expect(qrHtml).toContain('SCR-PUB-07');
-    expect(qrHtml).toContain('Truy xuất nguồn gốc');
+    expect(renderAppAt('/traceability/BT-01')).toContain('SUSPENSE_FALLBACK');
   });
 
   it('resolves portal routes for matching authenticated roles', () => {
     expect(renderAppAt('/buyer/requests', makeUser('buyer'))).toContain('SCR-BUY-01');
     expect(renderAppAt('/artisan/dashboard', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
     expect(renderAppAt('/artisan/products', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
-    expect(renderAppAt('/artisan/batches', makeUser('artisan'))).toContain('SCR-ART-04');
+    expect(renderAppAt('/artisan/batches', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
+    expect(renderAppAt('/artisan/batches/901/stages', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
+    expect(renderAppAt('/artisan/batches/901/qr', makeUser('artisan'))).toContain('SUSPENSE_FALLBACK');
     expect(renderAppAt('/artisan/allocations', makeUser('artisan'))).toContain('SCR-ART-09');
     expect(renderAppAt('/admin/dashboard', makeUser('admin'))).toContain('SCR-ADM-01');
     expect(renderAppAt('/admin/artisans', makeUser('admin'))).toContain('SUSPENSE_FALLBACK');
