@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SessionManagerService } from '../../../src/modules/identity/application/services/session-manager.service';
 import type { PrismaService } from '../../../src/infrastructure/database/prisma/prisma.service';
+import type { PrismaTransactionRunner } from '../../../src/infrastructure/database/transactions/prisma-transaction-runner';
+import type { TransactionContext } from '../../../src/common/application/ports/transaction-runner';
 import { ServiceUnavailableException } from '../../../src/common/application/errors/service-unavailable.exception';
 
 function createPrismaMock() {
@@ -188,5 +190,30 @@ describe('SessionManagerService', () => {
     (prisma.session.findUnique as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('DB failure'));
     await expect(service.resolveSession('token'))
       .rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('uses transaction client when tx and runner are provided', async () => {
+    const prisma = createPrismaMock();
+    const txClient = createPrismaMock();
+    const fakeTx = {} as TransactionContext;
+    const runner = {
+      getClient: vi.fn().mockReturnValue(txClient),
+    } as unknown as PrismaTransactionRunner;
+    const fixedNow = new Date('2026-11-19T10:00:00.000Z');
+    const service = new SessionManagerService(prisma, () => fixedNow, runner);
+
+    (txClient.session.create as unknown as ReturnType<typeof vi.fn>).mockImplementation(async ({ data }) => ({
+      ...data,
+    }));
+    (txClient.session.updateMany as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ count: 2 });
+
+    await service.createSession({ accountId: '100', authVersion: 1 }, fakeTx);
+    expect(runner.getClient).toHaveBeenCalledWith(fakeTx);
+    expect(txClient.session.create).toHaveBeenCalledTimes(1);
+    expect(prisma.session.create).not.toHaveBeenCalled();
+
+    expect(await service.revokeAllForAccount('100', fakeTx)).toBe(2);
+    expect(txClient.session.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
   });
 });

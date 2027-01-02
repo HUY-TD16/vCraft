@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { Instagram } from 'lucide-react';
 
 export interface HomeFooterProps {
@@ -10,20 +11,18 @@ function BrandWordmark() {
   return <span className="brand-wordmark">vCraft</span>;
 }
 
-const SHOP_LINKS = [
-  'Tất cả sản phẩm',
-  'Bát & đĩa',
-  'Tách & ấm trà',
-  'Bình & lọ hoa',
-  'Gốm làm quà',
-] as const;
+const EXPLORE_LINKS: readonly { readonly to: string; readonly label: string }[] = [
+  { to: '/catalog', label: 'Tất cả sản phẩm' },
+  { to: '/workshops', label: 'Khám phá xưởng gốm' },
+  { to: '/map', label: 'Bản đồ làng nghề' },
+  { to: '/community', label: 'Bảng tin cộng đồng' },
+];
 
-const HELP_LINKS = [
-  'Hướng dẫn mua hàng',
-  'Vận chuyển & đổi trả',
-  'Chăm sóc gốm',
-  'Câu hỏi thường gặp',
-] as const;
+const PORTAL_LINKS: readonly { readonly to: string; readonly label: string }[] = [
+  { to: '/register', label: 'Đăng ký Khách mua sỉ' },
+  { to: '/login', label: 'Đăng nhập hệ thống' },
+  { to: '/buyer/requests/new', label: 'Tạo yêu cầu báo giá sỉ' },
+];
 
 const LEGAL_LINKS = ['Chính sách bảo mật', 'Điều khoản sử dụng', 'VI / EN'] as const;
 
@@ -91,15 +90,11 @@ export function HomeFooter({
         <nav className="footer-col" aria-label="Ghé cửa hàng">
           <p className="footer-heading-mono">GHÉ CỬA HÀNG</p>
           <ul className="footer-links">
-            {SHOP_LINKS.map((label) => (
-              <li key={label}>
-                <button
-                  type="button"
-                  className="footer-link-btn"
-                  onClick={() => onShowToast(label)}
-                >
-                  {label}
-                </button>
+            {EXPLORE_LINKS.map((item) => (
+              <li key={item.to}>
+                <Link to={item.to} className="footer-link-btn">
+                  {item.label}
+                </Link>
               </li>
             ))}
           </ul>
@@ -110,15 +105,11 @@ export function HomeFooter({
             <BrandWordmark /> CÓ THỂ GIÚP
           </p>
           <ul className="footer-links">
-            {HELP_LINKS.map((label) => (
-              <li key={label}>
-                <button
-                  type="button"
-                  className="footer-link-btn"
-                  onClick={() => onShowToast(label)}
-                >
-                  {label}
-                </button>
+            {PORTAL_LINKS.map((item) => (
+              <li key={item.to}>
+                <Link to={item.to} className="footer-link-btn">
+                  {item.label}
+                </Link>
               </li>
             ))}
             <li>
@@ -172,22 +163,14 @@ export function HomeFooter({
               </button>
             </li>
             <li>
-              <button
-                type="button"
-                className="footer-link-btn"
-                onClick={() => onShowToast('Đến thăm xưởng')}
-              >
+              <Link to="/map" className="footer-link-btn">
                 Đến thăm xưởng
-              </button>
+              </Link>
             </li>
             <li>
-              <button
-                type="button"
-                className="footer-link-btn"
-                onClick={() => onShowToast('Nhắn vCraft qua Zalo')}
-              >
-                Nhắn <BrandWordmark /> qua Zalo
-              </button>
+              <Link to="/community" className="footer-link-btn">
+                Tin tức làng nghề
+              </Link>
             </li>
           </ul>
         </nav>

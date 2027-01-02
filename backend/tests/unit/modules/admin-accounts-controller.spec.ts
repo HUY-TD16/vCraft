@@ -64,7 +64,7 @@ describe('AdminAccountsController', () => {
       };
       (identityService.resetPassword as any).mockResolvedValueOnce(expected);
 
-      const result = await controller.resetPassword(adminActor, '2005', dto);
+      const result = await controller.resetPassword(adminActor, { id: '2005' }, dto);
       expect(result).toEqual(expected);
       expect(identityService.resetPassword).toHaveBeenCalledWith(adminActor, '2005', dto, undefined);
     });

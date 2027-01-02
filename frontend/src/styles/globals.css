@@ -9,7 +9,7 @@
   --color-porcelain: #fbf8f4;
   --color-surface: #ffffff;
   --color-charcoal: #2b2623;
-  --color-muted: #7a726d;
+  --color-muted: #655e59;
   --color-ochre: #c47d17;
   --color-kiln-red: #b3261e;
   --color-navy-marble: #0b223c;
@@ -51,5 +51,10 @@
     min-height: 100vh;
     background-color: var(--color-porcelain);
     color: var(--color-charcoal);
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
   }
 }

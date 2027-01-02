@@ -1,47 +1,54 @@
+import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
-import { ComingSoonPage } from '@/components/shared/ComingSoonPage';
+
+const VillageMapPage = lazy(
+  () => import('@/features/workshops/public/pages/VillageMapPage'),
+);
+const WorkshopsListPage = lazy(
+  () => import('@/features/workshops/public/pages/WorkshopsListPage'),
+);
+const WorkshopDetailPage = lazy(
+  () => import('@/features/workshops/public/pages/WorkshopDetailPage'),
+);
+const ArtisanDashboardPage = lazy(
+  () => import('@/features/workshops/artisan/pages/ArtisanDashboardPage'),
+);
+const ArtisanProfilePage = lazy(
+  () => import('@/features/workshops/artisan/pages/ArtisanProfilePage'),
+);
+const AdminArtisansPage = lazy(
+  () => import('@/features/workshops/admin/pages/AdminArtisansPage'),
+);
 
 export const workshopsPublicRoutes: RouteObject[] = [
   {
     path: '/map',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-02" title="Bản đồ số làng nghề" owner="Người A" />
-    ),
+    element: <VillageMapPage />,
   },
   {
     path: '/workshops',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-03" title="Khám phá xưởng gốm" owner="Người A" />
-    ),
+    element: <WorkshopsListPage />,
   },
   {
     path: '/workshops/:id',
-    element: (
-      <ComingSoonPage screenCode="SCR-PUB-04" title="Chi tiết hồ sơ xưởng" owner="Người A" />
-    ),
+    element: <WorkshopDetailPage />,
   },
 ];
 
 export const workshopsArtisanRoutes: RouteObject[] = [
   {
     path: '/artisan/dashboard',
-    element: (
-      <ComingSoonPage screenCode="SCR-ART-01" title="Tổng quan xưởng gốm" owner="Người A" />
-    ),
+    element: <ArtisanDashboardPage />,
   },
   {
     path: '/artisan/profile',
-    element: (
-      <ComingSoonPage screenCode="SCR-ART-02" title="Quản lý thông tin xưởng" owner="Người A" />
-    ),
+    element: <ArtisanProfilePage />,
   },
 ];
 
 export const workshopsAdminRoutes: RouteObject[] = [
   {
     path: '/admin/artisans',
-    element: (
-      <ComingSoonPage screenCode="SCR-ADM-02" title="Quản lý danh sách hộ gốm" owner="Người A" />
-    ),
+    element: <AdminArtisansPage />,
   },
 ];

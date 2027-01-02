@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { PublicHeader } from '@/components/shared/PublicHeader';
 import { HomeBottomHud } from '../components/HomeBottomHud';
 import { HomeEditorialSections } from '../components/HomeEditorialSections';
@@ -40,6 +41,7 @@ export default function HomePage() {
     prefillNote?: string;
   }>({ isOpen: false, cycle: 0 });
 
+  const navigate = useNavigate();
   const { toastMessage, showToast, dismissToast } = useToast(4200);
 
   const {
@@ -75,6 +77,33 @@ export default function HomePage() {
     setBriefModal((prev) => ({ ...prev, isOpen: false }));
     lastFocusedRef.current?.focus?.();
   }, []);
+
+  const handleSelectProject = useCallback(() => {
+    navigate('/catalog');
+  }, [navigate]);
+
+  const handleSelectCapability = useCallback(
+    (index: number, discipline?: CeramicDiscipline) => {
+      if (index === 0) {
+        navigate('/workshops');
+        return;
+      }
+      if (index === 1) {
+        navigate('/catalog');
+        return;
+      }
+      if (index === 2) {
+        navigate('/buyer/requests/new');
+        return;
+      }
+      if (index === 4) {
+        navigate('/map');
+        return;
+      }
+      openBriefModal(discipline);
+    },
+    [navigate, openBriefModal],
+  );
 
   const handleCardHighlight = useCallback((index: number) => {
     setActiveCardIndex(index);
@@ -177,6 +206,8 @@ export default function HomePage() {
         activeCardIndex={activeCardIndex}
         onCardHighlight={handleCardHighlight}
         onExternalCardHighlight={handleExternalCardHighlight}
+        onSelectProject={handleSelectProject}
+        onSelectCapability={handleSelectCapability}
         onOpenBriefModal={openBriefModal}
       />
 

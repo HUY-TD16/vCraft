@@ -14,6 +14,7 @@ import {
 import { Roles, SessionLevels } from '../../../../../common/security/decorators/access-policy';
 import { CurrentActor } from '../../../../../common/security/decorators/current-actor.decorator';
 import type { AuthenticatedActor } from '../../../../../common/application/types/contract-types';
+import { NumericIdParamDto } from '../../../../../common/validators/common-schemas';
 import { CommunityService } from '../../../application/services/community.service';
 import {
   ChangeNewsStatusDto,
@@ -33,8 +34,8 @@ export class AdminNewsController {
   }
 
   @Get(':id')
-  async getNewsDetail(@Param('id') id: string) {
-    return this.communityService.getAdminNewsDetail(id);
+  async getNewsDetail(@Param() params: NumericIdParamDto) {
+    return this.communityService.getAdminNewsDetail(params.id);
   }
 
   @Post()
@@ -49,24 +50,24 @@ export class AdminNewsController {
   @Put(':id')
   async updateNews(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: NumericIdParamDto,
     @Body() dto: NewsWriteDto,
   ) {
-    return this.communityService.updateNews(actor, id, dto);
+    return this.communityService.updateNews(actor, params.id, dto);
   }
 
   @Patch(':id/status')
   async changeNewsStatus(
     @CurrentActor() actor: AuthenticatedActor,
-    @Param('id') id: string,
+    @Param() params: NumericIdParamDto,
     @Body() dto: ChangeNewsStatusDto,
   ) {
-    return this.communityService.changeNewsStatus(actor, id, dto);
+    return this.communityService.changeNewsStatus(actor, params.id, dto);
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async deleteNews(@Param('id') id: string) {
-    await this.communityService.deleteNews(id);
+  async deleteNews(@Param() params: NumericIdParamDto) {
+    await this.communityService.deleteNews(params.id);
   }
 }

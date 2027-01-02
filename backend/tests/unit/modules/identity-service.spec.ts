@@ -304,7 +304,7 @@ describe('IdentityService', () => {
 
   describe('login', () => {
     it('returns normal session when credentials match and no temp password exists', async () => {
-      const { service, client, sessionManager } = createMocks();
+      const { service, client, sessionManager, fakeTx } = createMocks();
       const row = {
         id: 2001n,
         username: 'buyer_test',
@@ -335,15 +335,18 @@ describe('IdentityService', () => {
         session_level: 'normal',
       });
       expect(result.sessionToken).toBe('sess-token-123');
-      expect(sessionManager.createSession).toHaveBeenCalledWith({
-        accountId: '2001',
-        authVersion: 1,
-        level: 'normal',
-      });
+      expect(sessionManager.createSession).toHaveBeenCalledWith(
+        {
+          accountId: '2001',
+          authVersion: 1,
+          level: 'normal',
+        },
+        fakeTx,
+      );
     });
 
     it('returns temp_password session when temp_password_expires_at is active', async () => {
-      const { service, client, sessionManager } = createMocks();
+      const { service, client, sessionManager, fakeTx } = createMocks();
       const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
       const row = {
         id: 3001n,
@@ -369,11 +372,14 @@ describe('IdentityService', () => {
 
       expect(result.user.session_level).toBe('temp_password');
       expect(result.user.workshop_id).toBe('501');
-      expect(sessionManager.createSession).toHaveBeenCalledWith({
-        accountId: '3001',
-        authVersion: 1,
-        level: 'temp_password',
-      });
+      expect(sessionManager.createSession).toHaveBeenCalledWith(
+        {
+          accountId: '3001',
+          authVersion: 1,
+          level: 'temp_password',
+        },
+        fakeTx,
+      );
     });
 
     it('throws INVALID_CREDENTIALS when account does not exist', async () => {
@@ -600,7 +606,7 @@ describe('IdentityService', () => {
     };
 
     it('updates password, increments auth_version, and revokes all sessions', async () => {
-      const { service, client, sessionManager } = createMocks();
+      const { service, client, sessionManager, fakeTx } = createMocks();
       client.$queryRaw.mockResolvedValueOnce([
         { id: 101n, password_hash: 'hashed-OldPassword123!', auth_version: 1, is_login_locked: false },
       ]);
@@ -618,7 +624,7 @@ describe('IdentityService', () => {
           auth_version: 2,
         },
       });
-      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('101');
+      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('101', fakeTx);
     });
 
     it('throws INVALID_INPUT when new password equals current password', async () => {
@@ -659,7 +665,7 @@ describe('IdentityService', () => {
     };
 
     it('updates password, removes temp expiry, increments auth_version and logs audit', async () => {
-      const { service, client, sessionManager } = createMocks();
+      const { service, client, sessionManager, fakeTx } = createMocks();
       const future = new Date(Date.now() + 10 * 60 * 1000);
       client.$queryRaw.mockResolvedValueOnce([
         {
@@ -694,7 +700,7 @@ describe('IdentityService', () => {
           auth_version_after: 2,
         }),
       });
-      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('201');
+      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('201', fakeTx);
     });
 
     it('throws SESSION_EXPIRED when temp password has expired', async () => {
@@ -802,7 +808,7 @@ describe('IdentityService', () => {
     };
 
     it('verifies admin password, resets target password, revokes target sessions and writes audit log', async () => {
-      const { service, client, sessionManager, accountsDb } = createMocks();
+      const { service, client, sessionManager, accountsDb, fakeTx } = createMocks();
       accountsDb.set(99n, { id: 99n, role: 'admin', password_hash: 'hashed-AdminPass123!', auth_version: 1, is_login_locked: false });
       accountsDb.set(2005n, { id: 2005n, role: 'artisan', auth_version: 2, is_login_locked: false });
 
@@ -821,7 +827,7 @@ describe('IdentityService', () => {
           auth_version: 3,
         }),
       });
-      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('2005');
+      expect(sessionManager.revokeAllForAccount).toHaveBeenCalledWith('2005', fakeTx);
       expect(client.securityAuditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           actor_id: 99n,

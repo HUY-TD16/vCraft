@@ -1,3 +1,4 @@
+import type { TransactionContext } from '../../../../common/application/ports/transaction-runner';
 import type { AuthenticatedActor, Id, SessionLevel } from '../../../../common/application/types/contract-types';
 
 export const SESSION_MANAGER = Symbol('SESSION_MANAGER');
@@ -25,8 +26,8 @@ export interface CreatedSession {
 }
 
 export interface ISessionManager {
-  createSession(input: CreateSessionInput): Promise<CreatedSession>;
+  createSession(input: CreateSessionInput, tx?: TransactionContext): Promise<CreatedSession>;
   resolveSession(token: string): Promise<AuthenticatedActor | null>;
   revokeSession(token: string): Promise<boolean>;
-  revokeAllForAccount(accountId: Id): Promise<number>;
+  revokeAllForAccount(accountId: Id, tx?: TransactionContext): Promise<number>;
 }
